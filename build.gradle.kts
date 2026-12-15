@@ -1,5 +1,5 @@
 plugins {
- id("com.android.application") version "8.11.1" apply false
+ id("com.android.application") version "9.5.3" apply false
  id("com.android.kotlin.multiplatform.library") version "8.11.1" apply false
  kotlin("android") version "2.2.21" apply false
  kotlin("multiplatform") version "2.2.21" apply false
