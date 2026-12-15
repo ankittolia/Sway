@@ -1,71 +1,262 @@
 import SwiftUI
 import PhotosUI
+import UIKit
 import MirrorShared
 
-@main struct MirrorApp: App { var body: some Scene { WindowGroup { DiscoverView() } } }
-struct DiscoverView: View {
+@main struct MirrorApp: App {
+    var body: some Scene { WindowGroup { SwayView() } }
+}
+
+struct SwayView: View {
     @State private var session = Session()
     @AppStorage("sway.discovery.v1") private var snapshot = ""
+    @AppStorage("sway.light") private var light = false
+    @State private var revision = 0
+    @State private var destination = "Discover"
+    @State private var feed = "For You"
     @State private var category = "All"
     @State private var budget = 150.0
+    @State private var query = ""
     @State private var photo: PhotosPickerItem?
     @State private var preview: UIImage?
-    @State private var showProfile = false
     @State private var photoError = false
-    private func refresh() { snapshot = session.snapshot(); revision += 1 }
-    private func syncControls() { category = session.category; budget = Double(session.budgetCents) / 100 }
-    @State private var revision = 0
+    @State private var filters = false
     @State private var offset = CGSize.zero
-    @State private var showingSaved = false
-    private let ivory = Color(red: 0.96, green: 0.95, blue: 0.92)
-    private let forest = Color(red: 0.16, green: 0.24, blue: 0.20)
+    @Namespace private var indicator
+    private let feeds = ["For You","Trending","New","Deals"]
+    private let destinations = ["Discover","Stylist","Mirror","Closet","You"]
+    private let icons = ["rectangle.stack","sparkles","viewfinder","heart","person.crop.circle"]
+    private var bg: Color { light ? Color(red:0.96,green:0.95,blue:0.92) : Color(red:0.067,green:0.075,blue:0.067) }
+    private var panel: Color { light ? Color(red:0.90,green:0.88,blue:0.84) : Color(red:0.145,green:0.16,blue:0.145) }
+    private var accent: Color { light ? Color(red:0.19,green:0.30,blue:0.22) : Color(red:0.86,green:0.91,blue:0.77) }
+    private func refresh() { snapshot = session.snapshot(); revision += 1 }
+    private func syncControls() { category = session.category; budget = Double(session.budgetCents)/100 }
+    private func vote(_ v: Vote, id: String) {
+        session.voteFor(id:id,vote:v)
+        UIImpactFeedbackGenerator(style:.soft).impactOccurred()
+        withAnimation(.spring(response:0.32,dampingFraction:0.8)) { offset = .zero; refresh() }
+    }
+    private func selectFeed(_ value:String) {
+        withAnimation(.spring(response:0.32,dampingFraction:0.8)) { feed=value; offset = .zero }
+    }
     var body: some View {
         let _ = revision
-        VStack(alignment: .leading, spacing: 18) {
-            HStack { Text("sway.").font(.system(size: 46, design: .serif)); Spacer(); Button(showingSaved ? "Discover" : "Saved \(session.savedCount())") { showingSaved.toggle() } }
-            Text(showingSaved ? "YOUR COLLECTION" : "THE DAILY EDIT").font(.caption).tracking(3)
-            Button("Your fitting profile") { showProfile = true }
-            if !showingSaved {
-                Picker("Category", selection: $category) { ForEach(["All", "Jackets", "Shirts", "Pants"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
-                HStack { Text("Budget $\(Int(budget))"); Slider(value: $budget, in: 25...250, step: 5) }
+        VStack(spacing:10) {
+            HStack {
+                Text("sway.").font(.system(size:40,weight:.bold))
+                Spacer()
+                Button(light ? "Dark" : "Light") { light.toggle() }
+                Button("Saved \(session.savedCount())") { destination = "Closet" }
             }
-            if showingSaved { Text(session.savedTitles().isEmpty ? "Your saved looks appear here." : session.savedTitles()); Spacer() }
-            else if let product = session.current() {
-                RoundedRectangle(cornerRadius: 30).fill(Color(red:0.84,green:0.83,blue:0.77))
-                    .overlay { VStack(spacing: 16) { Image(systemName:"tshirt").font(.system(size:80,weight:.ultraLight)); Text("SAMPLE LOOK").tracking(4) } }
-                    .offset(offset).rotationEffect(.degrees(Double(offset.width/25)))
-                    .gesture(DragGesture().onChanged { offset = $0.translation }.onEnded { value in
-                        if value.translation.height < -100 && abs(value.translation.height) > abs(value.translation.width) { vote(.love) }
-                        else if value.translation.width > 100 { vote(.like) }
-                        else if value.translation.width < -100 { vote(.pass) }
-                        else { withAnimation(.spring()) { offset = .zero } }
-                    })
-                Text(product.title).font(.system(size:32,design:.serif))
-                Text("Illustrative catalog · \(Double(product.cents)/100, specifier: "%.2f") USD").font(.subheadline)
-                HStack { Button("Pass") { vote(.pass) }; Spacer(); Button("Love") { vote(.love) }; Spacer(); Button("Save") { vote(.like) }.buttonStyle(.borderedProminent) }.buttonStyle(.bordered)
-            } else { Text("Your edit is complete").font(.title); Spacer() }
-            Button("Undo last swipe") { session.undo(); refresh() }
-            Text("Prototype · no live catalog or AI rendering").font(.caption2)
-        }.padding(24).background(ivory.ignoresSafeArea()).tint(forest)
-        .task { session.restore(value: snapshot); syncControls(); revision += 1 }
-        .onChange(of: category) { _, value in session.updateCategory(value: value); refresh() }
-        .onChange(of: budget) { _, value in session.updateBudget(cents: Int32(value * 100)); refresh() }
-        .sheet(isPresented: $showProfile) {
-            VStack(spacing: 20) {
-                Text("Your fitting profile").font(.title)
-                if let preview { Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 340) }
-                PhotosPicker(selection: $photo, matching: .images) { Label("Choose full-body photo", systemImage: "photo") }
-                Text("Preview only. Photo stays in this session and is not uploaded.").font(.caption)
-                if photoError { Text("Unable to load photo. Try another.") }
-                Button("Remove photo") { photo = nil; preview = nil }
-                Button("Reset saved preferences", role: .destructive) { session.reset(); syncControls(); refresh() }
-                Button("Done") { showProfile = false }
-            }.padding().task(id: photo) {
-                preview = nil; photoError = false
-                guard let photo else { return }
-                do { let data = try await photo.loadTransferable(type: Data.self); guard !Task.isCancelled else { return }; if let data, data.count <= 20_000_000, let image = UIImage(data: data) { preview = image } else { photoError = true } } catch { if !Task.isCancelled { photoError = true } }
-            }
+            Group {
+                switch destination {
+                case "Discover": discovery
+                case "Stylist":
+                    VStack(alignment:.leading,spacing:18) {
+                        heading("Your personal stylist")
+                        Text("Search the local sample edit. AI conversation is not connected yet.")
+                        searchField
+                        Button("Explore matches") { destination = "Discover" }.buttonStyle(.borderedProminent)
+                        Spacer()
+                    }
+                case "Mirror":
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:16) {
+                            heading("Your smart mirror")
+                            Button("Set up body photo") { destination = "You" }.buttonStyle(.borderedProminent)
+                            ForEach(["AI photo try-on","Live AR","360° precision fitting"],id:\.self) { mode in
+                                VStack(alignment:.leading,spacing:8) {
+                                    Text(mode).font(.title2)
+                                    Text("Coming later · engine not connected").font(.subheadline).foregroundStyle(.secondary)
+                                }.frame(maxWidth:.infinity,alignment:.leading).padding(20).background(panel,in:RoundedRectangle(cornerRadius:20))
+                            }
+                        }
+                    }
+                case "Closet":
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:14) {
+                            heading("Your collection")
+                            if session.savedCount() == 0 { Text("Save a look to start your collection.") }
+                            ForEach(session.saved(),id:\.id) { p in
+                                HStack {
+                                    GarmentArt(id:p.id).frame(width:86,height:86).clipShape(RoundedRectangle(cornerRadius:14))
+                                    VStack(alignment:.leading) {
+                                        Text(p.title).font(.title3)
+                                        Text("Sample · $\(Double(p.cents)/100,specifier:"%.2f")").font(.caption)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                default: profile
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            HStack(spacing:4) {
+                ForEach(Array(destinations.enumerated()),id:\.offset) { i,name in
+                    Button {
+                        withAnimation(.spring(response:0.3,dampingFraction:0.8)) { destination=name }
+                    } label: {
+                        VStack(spacing:5) {
+                            Image(systemName:icons[i]).font(.system(size:20))
+                            Text(name).font(.caption2)
+                        }.frame(maxWidth:.infinity).padding(.vertical,10)
+                            .foregroundStyle(destination == name ? (light ? Color.white : Color.black) : Color.primary)
+                            .background(destination == name ? accent : Color.clear,in:RoundedRectangle(cornerRadius:22))
+                    }.buttonStyle(.plain).accessibilityAddTraits(destination == name ? .isSelected : [])
+                }
+            }.padding(7).background(panel,in:RoundedRectangle(cornerRadius:28))
+        }.padding(.horizontal,16).padding(.vertical,8).background(bg.ignoresSafeArea()).tint(accent).preferredColorScheme(light ? .light : .dark)
+        .task { session.restore(value:snapshot); syncControls(); revision += 1 }
+        .task(id:photo) {
+            preview=nil; photoError=false
+            guard let photo else { return }
+            do {
+                let data = try await photo.loadTransferable(type:Data.self)
+                guard !Task.isCancelled else { return }
+                if let data, data.count <= 20_000_000, let image=UIImage(data:data) { preview=image } else { photoError=true }
+            } catch { if !Task.isCancelled { photoError=true } }
+        }
+        .sheet(isPresented:$filters) {
+            VStack(alignment:.leading,spacing:20) {
+                heading("Your budget")
+                Text("Up to $\(Int(budget))")
+                Slider(value:$budget,in:25...250,step:5).onChange(of:budget) { _,value in session.updateBudget(cents:Int32(value*100)); refresh() }
+                Button("Done") { filters=false }.buttonStyle(.borderedProminent)
+            }.padding(24).presentationDetents([.medium]).preferredColorScheme(light ? .light : .dark)
         }
     }
-    private func vote(_ value: Vote) { session.vote(vote:value); withAnimation(.spring()) { refresh(); offset = .zero } }
+    private func heading(_ title:String) -> some View { Text(title).font(.system(size:32,design:.serif)) }
+    private var searchField: some View {
+        HStack {
+            Image(systemName:"sparkles").foregroundStyle(accent)
+            TextField("Find your next look",text:$query)
+            Button("Filter") { filters=true }
+        }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:26))
+    }
+    private var discovery: some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack(spacing:12) {
+                ForEach(feeds,id:\.self) { name in
+                    Button { selectFeed(name) } label: {
+                        VStack(spacing:9) {
+                            Text(name).font(.subheadline.weight(feed == name ? .semibold : .regular)).lineLimit(1)
+                                .foregroundStyle(feed == name ? Color.primary : Color.secondary)
+                            ZStack {
+                                Capsule().fill(Color.clear).frame(height:3)
+                                if feed == name { Capsule().fill(accent).frame(height:3).matchedGeometryEffect(id:"indicator",in:indicator) }
+                            }
+                        }.frame(maxWidth:.infinity)
+                    }.buttonStyle(.plain).accessibilityAddTraits(feed == name ? .isSelected : [])
+                }
+            }.contentShape(Rectangle()).simultaneousGesture(DragGesture(minimumDistance:35).onEnded { value in
+                guard abs(value.translation.width)>abs(value.translation.height), let i=feeds.firstIndex(of:feed) else { return }
+                selectFeed(feeds[min(feeds.count-1,max(0,i+(value.translation.width<0 ? 1 : -1)))])
+            })
+            searchField
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack(spacing:8) {
+                    ForEach(["All","Jackets","Shirts","Pants"],id:\.self) { name in
+                        Button { category=name;session.updateCategory(value:name);refresh() } label: {
+                            Text(name).font(.subheadline).padding(.horizontal,15).padding(.vertical,8)
+                                .background(category == name ? accent : panel,in:Capsule())
+                                .foregroundStyle(category == name ? (light ? Color.white : Color.black) : Color.primary)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            Text(feed == "For You" ? "THE PERSONAL EDIT" : "SAMPLE SORT · NOT LIVE").font(.caption2).tracking(2).foregroundStyle(accent)
+            if let p=session.currentFor(feed:feed,query:query) {
+                GeometryReader { geo in
+                    GarmentArt(id:p.id).frame(width:geo.size.width,height:geo.size.height)
+                        .overlay(alignment:.bottomLeading) {
+                            VStack(alignment:.leading,spacing:6) {
+                                Text("STUDIO ILLUSTRATION").font(.caption2).tracking(2)
+                                Text(p.title).font(.system(size:29,design:.serif))
+                                Text("$\(Double(p.cents)/100,specifier:"%.2f") · sample price").font(.subheadline)
+                            }.foregroundStyle(.white).padding(18).frame(maxWidth:.infinity,alignment:.leading)
+                                .background(LinearGradient(colors:[.clear,.black.opacity(0.86)],startPoint:.top,endPoint:.bottom))
+                        }
+                        .overlay(alignment:.top) {
+                            if abs(offset.width)>45 || offset.height < -45 {
+                                Text(offset.height < -45 && abs(offset.height)>abs(offset.width) ? "LOVE" : offset.width>0 ? "SAVE" : "PASS")
+                                    .font(.largeTitle.bold()).padding(12).background(.black.opacity(0.8),in:RoundedRectangle(cornerRadius:12)).foregroundStyle(.white).padding(20)
+                            }
+                        }.clipShape(RoundedRectangle(cornerRadius:28)).offset(offset).rotationEffect(.degrees(Double(offset.width/35)))
+                        .gesture(DragGesture().onChanged { offset=$0.translation }.onEnded { v in
+                            if v.translation.height < -100 && abs(v.translation.height)>abs(v.translation.width) { vote(.love,id:p.id) }
+                            else if v.translation.width>100 { vote(.like,id:p.id) }
+                            else if v.translation.width < -100 { vote(.pass,id:p.id) }
+                            else { withAnimation(.spring()) { offset = .zero } }
+                        })
+                }.id(p.id)
+                HStack(spacing:6) {
+                    Button { session.undo();refresh() } label: { Image(systemName:"arrow.uturn.backward") }.accessibilityLabel("Undo")
+                    Spacer(minLength:0)
+                    Button("Pass") { vote(.pass,id:p.id) }
+                    Button("Try on") { destination="Mirror" }.buttonStyle(.borderedProminent)
+                    Button("Save") { vote(.like,id:p.id) }
+                    Spacer(minLength:0)
+                    Button { vote(.love,id:p.id) } label: { Image(systemName:"star") }.accessibilityLabel("Love")
+                }.buttonStyle(.bordered)
+            } else {
+                Spacer()
+                heading("You're all caught up")
+                Text("Change filters or undo a choice.")
+                Button("Undo") { session.undo();refresh() }
+                Spacer()
+            }
+            Text("Swipe card to rate · swipe or tap top tabs").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+    private var profile: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) {
+                heading("Make it yours")
+                Text("01 / Full-body photo").font(.headline)
+                Text("Stand in even light with your whole body visible. Your photo stays in this session.")
+                if let preview { Image(uiImage:preview).resizable().scaledToFit().frame(maxHeight:250) }
+                if photoError { Text("Unable to load photo. Try another.") }
+                PhotosPicker(selection:$photo,matching:.images) { Label("Choose body photo",systemImage:"photo") }.buttonStyle(.borderedProminent)
+                Button("Remove photo") { photo=nil;preview=nil }
+                Text("02 / Shopping preferences").font(.headline)
+                Text("Budget $\(Int(budget))")
+                Button("Edit filters") { filters=true }
+                Button("Reset preferences and photo",role:.destructive) { session.reset();syncControls();query="";photo=nil;preview=nil;refresh() }
+                Text("Body measurements and appearance analysis are not connected yet.").font(.caption)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+    }
+}
+
+private struct GarmentArt: View {
+    let id:String
+    private var garment:Color {
+        switch id {
+        case "olive": return Color(red:0.40,green:0.44,blue:0.30)
+        case "navy": return Color(red:0.16,green:0.23,blue:0.31)
+        case "linen": return Color(red:0.90,green:0.86,blue:0.75)
+        case "sand": return Color(red:0.74,green:0.64,blue:0.49)
+        default: return Color(red:0.25,green:0.36,blue:0.28)
+        }
+    }
+    var body: some View {
+        Canvas { context,size in
+            let s=min(size.width,size.height)*0.83
+            let ox=(size.width-s)/2, oy=(size.height-s)/2
+            let coords:[(CGFloat,CGFloat)] = id == "sand" ? [(0.27,0.12),(0.73,0.12),(0.76,0.91),(0.54,0.91),(0.50,0.42),(0.46,0.91),(0.24,0.91)] : [(0.36,0.13),(0.18,0.21),(0.04,0.61),(0.20,0.67),(0.27,0.43),(0.27,0.88),(0.73,0.88),(0.73,0.43),(0.80,0.67),(0.96,0.61),(0.82,0.21),(0.64,0.13),(0.50,0.24)]
+            var path=Path()
+            for (index,p) in coords.enumerated() {
+                let pt=CGPoint(x:ox+p.0*s,y:oy+p.1*s)
+                if index == 0 { path.move(to:pt) } else { path.addLine(to:pt) }
+            }
+            path.closeSubpath()
+            context.fill(path,with:.color(garment))
+            context.stroke(path,with:.color(.black.opacity(0.25)),lineWidth:s*0.009)
+            if id != "sand" {
+                var seam=Path();seam.move(to:CGPoint(x:ox+s*0.5,y:oy+s*0.24));seam.addLine(to:CGPoint(x:ox+s*0.5,y:oy+s*0.88))
+                context.stroke(seam,with:.color(.black.opacity(0.28)),lineWidth:s*0.009)
+            }
+        }.background(LinearGradient(colors:[Color(red:0.89,green:0.87,blue:0.82),Color(red:0.61,green:0.61,blue:0.55)],startPoint:.top,endPoint:.bottom)).accessibilityLabel("Illustrated garment")
+    }
 }
