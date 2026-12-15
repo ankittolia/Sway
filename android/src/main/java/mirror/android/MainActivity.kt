@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -22,6 +23,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,6 +70,7 @@ class MainActivity : ComponentActivity() {
     var budget by remember { mutableFloatStateOf(session.budgetCents / 100f) }
     var query by remember { mutableStateOf("") }
     var filters by remember { mutableStateOf(false) }
+    var tryProduct by remember { mutableStateOf<Product?>(null) }
     var photo by remember { mutableStateOf<Uri?>(null) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var photoError by remember { mutableStateOf(false) }
@@ -92,9 +100,14 @@ class MainActivity : ComponentActivity() {
     MaterialTheme(colorScheme = if (light) lightColorScheme(primary=accent,onPrimary=onAccent,background=bg,surface=panel,onSurface=fg,secondaryContainer=panel,onSecondaryContainer=fg) else darkColorScheme(primary=accent,onPrimary=onAccent,background=bg,surface=panel,onSurface=fg,secondaryContainer=panel,onSecondaryContainer=fg)) {
         Scaffold(containerColor=bg, bottomBar={
             Surface(shape=RoundedCornerShape(28.dp),color=panel,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp)) {
-                NavigationBar(containerColor=Color.Transparent) {
-                    destinations.forEachIndexed { i, name ->
-                        NavigationBarItem(selected=destination==name,onClick={destination=name},icon={Text(listOf("▤","✦","◎","♡","○")[i],fontSize=22.sp)},label={Text(name,fontSize=10.sp)},colors=NavigationBarItemDefaults.colors(indicatorColor=accent,selectedIconColor=onAccent,selectedTextColor=fg,unselectedTextColor=fg))
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=5.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    destinations.forEachIndexed { i,name ->
+                        val chosen=destination==name
+                        val fill by androidx.compose.animation.animateColorAsState(if(chosen) accent else Color.Transparent,label="nav")
+                        Column(Modifier.weight(1f).heightIn(min=48.dp).clip(RoundedCornerShape(18.dp)).background(fill).clickable(role=Role.Tab){destination=name}.semantics{selected=chosen}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            SwayIcon(listOf("discover","spark","mirror","heart","person")[i],if(chosen) onAccent else fg,Modifier.size(22.dp))
+                            Text(name,fontSize=10.sp,color=if(chosen) onAccent else fg,maxLines=1)
+                        }
                     }
                 }
             }
@@ -103,8 +116,8 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Text("sway.",fontSize=38.sp,fontWeight=FontWeight.Bold,color=fg)
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick={light=!light;prefs.edit().putBoolean("light",light).apply()}) { Text(if(light) "Dark" else "Light") }
-                    TextButton(onClick={destination="Closet"}) { Text("Saved "+saved.size) }
+                    IconButton(onClick={light=!light;prefs.edit().putBoolean("light",light).apply()}) { SwayIcon(if(light) "moon" else "sun",accent,Modifier.size(24.dp),if(light) "Dark theme" else "Light theme") }
+                    TextButton(onClick={destination="Closet"}) { SwayIcon("heart",accent,Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text(saved.size.toString()) }
                 }
                 when(destination) {
                     "Discover" -> {
@@ -114,7 +127,7 @@ class MainActivity : ComponentActivity() {
                                 if(kotlin.math.abs(drag)>70) feed=feeds[(feeds.indexOf(feed)+if(drag<0) 1 else -1).coerceIn(0,feeds.lastIndex)]
                             }) { change,amount -> change.consume();drag+=amount }
                         }) { feeds.forEach { name -> Tab(selected=feed==name,onClick={feed=name},text={Text(name,fontSize=12.sp,maxLines=1)}) } }
-                        OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(26.dp),placeholder={Text("Find your next look")},leadingIcon={Text("✦",color=accent)},trailingIcon={TextButton(onClick={filters=true}){Text("Filter")}})
+                        OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(26.dp),placeholder={Text("Find your next look")},leadingIcon={SwayIcon("spark",accent,Modifier.size(22.dp))},trailingIcon={IconButton(onClick={filters=true}){SwayIcon("filter",accent,Modifier.size(22.dp),"Filters")}})
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             listOf("All","Jackets","Shirts","Pants").forEach { c -> FilterChip(selected=category==c,onClick={category=c;session.updateCategory(c);refresh()},label={Text(c)},shape=RoundedCornerShape(24.dp)) }
                         }
@@ -142,18 +155,18 @@ class MainActivity : ComponentActivity() {
                                 if(kotlin.math.abs(dx)>45||dy < -45) Text(if(dy < -45 && kotlin.math.abs(dy)>kotlin.math.abs(dx)) "LOVE" else if(dx>0) "SAVE" else "PASS",color=lime,fontSize=28.sp,fontWeight=FontWeight.Bold,modifier=Modifier.align(Alignment.TopCenter).padding(20.dp).background(ink,RoundedCornerShape(12.dp)).padding(8.dp))
                             }
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically) {
-                                TextButton(onClick={session.undo();refresh()},contentPadding=PaddingValues(4.dp)){Text("Undo")}
-                                OutlinedButton(onClick={vote(Vote.PASS)},contentPadding=PaddingValues(horizontal=9.dp)){Text("Pass")}
-                                Button(onClick={destination="Mirror"},contentPadding=PaddingValues(horizontal=10.dp)){Text("Try on")}
-                                OutlinedButton(onClick={vote(Vote.LIKE)},contentPadding=PaddingValues(horizontal=9.dp)){Text("Save")}
-                                TextButton(onClick={vote(Vote.LOVE)},contentPadding=PaddingValues(4.dp)){Text("Love")}
+                                SwayAction("undo","Undo",fg,panel){session.undo();refresh()}
+                                SwayAction("close","Pass",Color(0xFFF1A6A2),panel){vote(Vote.PASS)}
+                                SwayAction("mirror","Try on",onAccent,accent,60){tryProduct=product;destination="Mirror"}
+                                SwayAction("heart","Save",accent,panel){vote(Vote.LIKE)}
+                                SwayAction("star","Love",if(light) Color(0xFF826020) else Color(0xFFE9CC83),panel){vote(Vote.LOVE)}
                             }
                         } else {
                             Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
                                 Column(horizontalAlignment=Alignment.CenterHorizontally){Text("You're all caught up",fontSize=24.sp);Text("Change filters or undo a choice.");TextButton(onClick={session.undo();refresh()}){Text("Undo")}}
                             }
                         }
-                        Text("Swipe card to rate · swipe or tap top tabs",fontSize=10.sp,color=fg)
+                        Text("← Pass     ↑ Love     Save →",fontSize=10.sp,color=fg,modifier=Modifier.align(Alignment.CenterHorizontally))
                     }
                     "Stylist" -> {
                         Text("Your personal stylist",fontSize=30.sp,fontFamily=FontFamily.Serif)
@@ -163,7 +176,15 @@ class MainActivity : ComponentActivity() {
                     }
                     "Mirror" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text("Your smart mirror",fontSize=30.sp,fontFamily=FontFamily.Serif)
-                        Button(onClick={destination="You"}){Text("Set up body photo")}
+                        tryProduct?.let { p ->
+                            Text("Selected look",fontWeight=FontWeight.Bold)
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){GarmentArt(p,Modifier.size(88.dp).clip(RoundedCornerShape(16.dp)));Text(p.title,fontSize=20.sp)}
+                            TextButton(onClick={tryProduct=null;destination="Discover"}){Text("Change look")}
+                        }
+                        preview?.let { Image(it,"Your body photo",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit) }
+                        Button(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text(if(preview==null) "Choose body photo" else "Replace body photo")}
+                        if(photoError) Text("Unable to load photo.")
+                        Text("Photos stay on this device. AI generation is not connected yet.")
                         listOf("AI photo try-on","Live AR","360° precision fitting").forEach { mode ->
                             Surface(shape=RoundedCornerShape(20.dp),color=panel,modifier=Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(20.dp)){Text(mode,fontSize=22.sp);Text("Coming later · engine not connected")}
@@ -222,5 +243,41 @@ class MainActivity : ComponentActivity() {
         drawPath(outline,garment)
         drawPath(outline,Color.Black.copy(alpha=.25f),style=Stroke(width=s*.009f))
         if(product.id!="sand") drawLine(Color.Black.copy(alpha=.28f),androidx.compose.ui.geometry.Offset(ox+s*.50f,oy+s*.24f),androidx.compose.ui.geometry.Offset(ox+s*.50f,oy+s*.88f),strokeWidth=s*.009f)
+    }
+}
+
+@Composable private fun SwayAction(icon:String,label:String,tint:Color,fill:Color,diameter:Int=48,onClick:()->Unit) {
+    val interaction=remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if(pressed) .90f else 1f,spring(),label="action")
+    Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        Box(Modifier.size(diameter.dp).graphicsLayer{scaleX=scale;scaleY=scale}.clip(androidx.compose.foundation.shape.CircleShape).background(fill).clickable(interactionSource=interaction,indication=null,role=Role.Button,onClick=onClick).semantics{contentDescription=label},contentAlignment=Alignment.Center) {
+            SwayIcon(icon,tint,Modifier.size(25.dp))
+        }
+        Text(label,fontSize=10.sp,color=MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable private fun SwayIcon(name:String,color:Color,modifier:Modifier=Modifier,label:String?=null) {
+    Canvas(if(label==null) modifier else modifier.semantics{contentDescription=label}) {
+        val w=size.width;val h=size.height;val sw=minOf(w,h)*.075f
+        fun pt(x:Float,y:Float)=Offset(x*w,y*h)
+        fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(color,pt(x,y),pt(a,b),strokeWidth=sw,cap=StrokeCap.Round)
+        fun path(coords:List<Pair<Float,Float>>,closed:Boolean=false){
+            val p=Path();coords.forEachIndexed{i,v->if(i==0)p.moveTo(v.first*w,v.second*h)else p.lineTo(v.first*w,v.second*h)};if(closed)p.close();drawPath(p,color,style=Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round))
+        }
+        when(name){
+            "discover"->{drawRoundRect(color,topLeft=pt(.22f,.14f),size=Size(w*.64f,h*.65f),cornerRadius=androidx.compose.ui.geometry.CornerRadius(w*.08f),style=Stroke(sw));line(.10f,.30f,.10f,.90f);line(.10f,.90f,.70f,.90f)}
+            "spark"->path(listOf(.5f to .06f,.62f to .38f,.94f to .5f,.62f to .62f,.5f to .94f,.38f to .62f,.06f to .5f,.38f to .38f),true)
+            "mirror"->{path(listOf(.34f to .12f,.12f to .12f,.12f to .34f));path(listOf(.66f to .12f,.88f to .12f,.88f to .34f));path(listOf(.12f to .66f,.12f to .88f,.34f to .88f));path(listOf(.88f to .66f,.88f to .88f,.66f to .88f));drawCircle(color,w*.17f,pt(.5f,.43f),style=Stroke(sw));drawArc(color,195f,150f,false,pt(.31f,.61f),Size(w*.38f,h*.26f),style=Stroke(sw))}
+            "heart"->{val p=Path();p.moveTo(.5f*w,.87f*h);p.cubicTo(.42f*w,.76f*h,.06f*w,.53f*h,.09f*w,.31f*h);p.cubicTo(.12f*w,.08f*h,.37f*w,.08f*h,.5f*w,.31f*h);p.cubicTo(.63f*w,.08f*h,.88f*w,.08f*h,.91f*w,.31f*h);p.cubicTo(.94f*w,.53f*h,.58f*w,.76f*h,.5f*w,.87f*h);drawPath(p,color,style=Stroke(sw,join=StrokeJoin.Round))}
+            "person"->{drawCircle(color,w*.17f,pt(.5f,.29f),style=Stroke(sw));drawArc(color,180f,180f,false,pt(.14f,.53f),Size(w*.72f,h*.66f),style=Stroke(sw))}
+            "close"->{line(.22f,.22f,.78f,.78f);line(.78f,.22f,.22f,.78f)}
+            "undo"->{path(listOf(.36f to .19f,.14f to .42f,.36f to .64f));val p=Path();p.moveTo(w*.14f,h*.42f);p.lineTo(w*.59f,h*.42f);p.cubicTo(w*.95f,h*.42f,w*.95f,h*.85f,w*.55f,h*.85f);drawPath(p,color,style=Stroke(sw,cap=StrokeCap.Round))}
+            "star"->{val points=(0..9).map{i->val a=-Math.PI/2+i*Math.PI/5;val radius=if(i%2==0).43 else .19;(.5+radius*kotlin.math.cos(a)).toFloat() to (.5+radius*kotlin.math.sin(a)).toFloat()};path(points,true)}
+            "filter"->{line(.12f,.25f,.88f,.25f);line(.12f,.5f,.88f,.5f);line(.12f,.75f,.88f,.75f);drawCircle(color,w*.09f,pt(.33f,.25f));drawCircle(color,w*.09f,pt(.67f,.5f));drawCircle(color,w*.09f,pt(.42f,.75f))}
+            "sun"->{drawCircle(color,w*.20f,pt(.5f,.5f),style=Stroke(sw));for(i in 0..7){val a=i*Math.PI/4;val x=kotlin.math.cos(a).toFloat();val y=kotlin.math.sin(a).toFloat();line(.5f+x*.32f,.5f+y*.32f,.5f+x*.44f,.5f+y*.44f)}}
+            "moon"->{val p=Path();p.moveTo(w*.63f,h*.12f);p.cubicTo(w*.08f,h*.10f,w*.04f,h*.85f,w*.55f,h*.89f);p.cubicTo(w*.75f,h*.91f,w*.88f,h*.79f,w*.92f,h*.62f);p.cubicTo(w*.49f,h*.76f,w*.31f,h*.39f,w*.63f,h*.12f);drawPath(p,color,style=Stroke(sw))}
+        }
     }
 }
