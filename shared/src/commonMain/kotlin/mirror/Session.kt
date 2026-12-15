@@ -21,7 +21,13 @@ class Session {
         "Pants" -> p.id == "sand"
         else -> true
     }
-    fun current(): Product? = discovery.rank(catalog.filter(::matches), budgetCents).firstOrNull()
+    fun current(): Product? = currentFor("For You", "")
+    fun currentFor(feed: String, query: String): Product? {
+        val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val ranked = discovery.rank(catalog.filter(::matches).filter { p -> words.all { word -> (p.title.lowercase() + " " + p.tags.joinToString(" ")).contains(word) } }, budgetCents)
+        return when(feed) { "Trending" -> ranked.sortedByDescending { it.cents }; "New" -> ranked.reversed(); "Deals" -> ranked.sortedBy { it.cents }; else -> ranked }.firstOrNull()
+    }
+    fun voteFor(id: String, vote: Vote) { catalog.firstOrNull { it.id == id }?.let { discovery.record(it, vote) } }
     fun snapshot(): String = "1|$budgetCents|$category|${discovery.snapshot()}"
     fun restore(value: String) {
         val fields = value.split('|', limit = 4)
