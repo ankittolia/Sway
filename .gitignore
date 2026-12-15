@@ -1,0 +1,10 @@
+.gradle/
+**/build/
+local.properties
+.idea/
+*.xcodeproj/
+DerivedData/
+.env*
+*.jks
+*.p12
+.kotlin/
