@@ -85,6 +85,9 @@ class MainActivity : ComponentActivity() {
     var generating by remember { mutableStateOf(false) }
     var consent by remember { mutableStateOf(false) }
     var devToken by remember { mutableStateOf("") }
+    var tryCategory by remember { mutableStateOf("tops") }
+    var photoType by remember { mutableStateOf("flat-lay") }
+    var comparison by remember { mutableStateOf("After") }
     val scope=rememberCoroutineScope()
     val garmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){if(it!=null)garmentUri=it}
     LaunchedEffect(garmentUri){
@@ -203,48 +206,72 @@ class MainActivity : ComponentActivity() {
                     "Mirror" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text("Your smart mirror",fontSize=30.sp,fontFamily=FontFamily.Serif)
                         tryProduct?.let { p ->
-                            Text("Selected look",fontWeight=FontWeight.Bold)
+                            Text("Selected look · upload its product photo below",fontWeight=FontWeight.Bold)
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){GarmentArt(p,Modifier.size(88.dp).clip(RoundedCornerShape(16.dp)));Text(p.title,fontSize=20.sp)}
-                            TextButton(onClick={tryProduct=null;destination="Discover"}){Text("Change look")}
+                            TextButton(enabled=!generating,onClick={tryProduct=null;destination="Discover"}){Text("Change look")}
                         }
+                        Text("1 · Choose a sample person photo",fontWeight=FontWeight.Bold)
                         preview?.let { Image(it,"Your body photo",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit) }
                         Button(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))},enabled=!generating){Text(if(preview==null) "Choose body photo" else "Replace body photo")}
                         if(photoError) Text("Unable to load photo.")
-                        Text("Your photos remain local until you explicitly generate a preview.")
-                        Text("Garment reference",fontWeight=FontWeight.Bold)
+                        Text("2 · Choose the garment",fontWeight=FontWeight.Bold)
                         garmentPreview?.let{Image(it,"Garment reference",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)}
                         Button(onClick={garmentPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))},enabled=!generating){Text("Choose garment photo")}
                         if(garmentError) Text("Unable to load garment photo.")
                         if(tryOnEnabled){
-                            OutlinedTextField(devToken,{devToken=it},label={Text("Local development token")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!generating)
+                            Text("Garment type",fontWeight=FontWeight.Medium)
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                listOf("tops" to "Top","bottoms" to "Pants","one-pieces" to "Dress").forEach { (value,label) ->
+                                    FilterChip(selected=tryCategory==value,onClick={tryCategory=value;resultImage=null;consent=false},label={Text(label)},enabled=!generating)
+                                }
+                            }
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                listOf("flat-lay" to "Product photo","model" to "On a model").forEach { (value,label) ->
+                                    FilterChip(selected=photoType==value,onClick={photoType=value;resultImage=null;consent=false},label={Text(label)},enabled=!generating)
+                                }
+                            }
+                            Text("3 · Try on",fontWeight=FontWeight.Bold)
+                            Text("Cloud demo · use only non-sensitive sample images. The public AI provider may retain uploads.")
+                            OutlinedTextField(devToken,{devToken=it},label={Text("Development access code")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!generating)
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!generating)
-                                Text("I have permission to use these images and consent to sending both to the image provider for this preview.")
+                                Text("These are non-sensitive sample photos I have permission to use. I agree to send them to the public Hugging Face demo.")
                             }
                             Button(enabled=preview!=null&&garmentPreview!=null&&consent&&devToken.length>=32&&!generating,onClick={
                                 val person=preview ?: return@Button
                                 val garment=garmentPreview ?: return@Button
                                 val token=devToken
-                                generating=true;generationError=null;resultImage=null
+                                generating=true;generationError=null;resultImage=null;comparison="After"
                                 scope.launch{
-                                    try{resultImage=generateTryOn(person,garment,token)}
+                                    try{resultImage=generateTryOn(person,garment,token,tryCategory,photoType)}
                                     catch(e:CancellationException){throw e}
-                                    catch(e:Exception){generationError="Generation failed. Check the local server, token and API billing."}
+                                    catch(e:IllegalStateException){generationError=e.message ?: "Could not create a preview."}
+                                    catch(e:Exception){generationError="Cloud preview unavailable. Check your connection and try again later."}
                                     finally{generating=false;consent=false}
                                 }
-                            },modifier=Modifier.fillMaxWidth()){Text("Generate AI preview")}
-                            if(generating){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Creating your appearance preview…")}
+                            },modifier=Modifier.fillMaxWidth()){Text(if(generating) "Creating preview…" else "Try on")}
+                            if(generating){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Waiting for the cloud GPU. Free capacity can take a few minutes.")}
                             generationError?.let{Text(it,color=MaterialTheme.colorScheme.error)}
                             resultImage?.let{image->
                                 Text("AI appearance preview",fontWeight=FontWeight.Bold)
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    preview?.let{before->Column(Modifier.weight(1f)){Text("Before");Image(before,"Original body photo",Modifier.fillMaxWidth().height(220.dp),contentScale=ContentScale.Fit)}}
-                                    Column(Modifier.weight(1f)){Text("After");Image(image,"AI generated outfit",Modifier.fillMaxWidth().height(220.dp),contentScale=ContentScale.Fit)}
+                                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                    listOf("Before","After","Compare").forEach { mode ->
+                                        FilterChip(selected=comparison==mode,onClick={comparison=mode},label={Text(mode)})
+                                    }
                                 }
-                                Text("Generated appearance, not a measured fit or size prediction.")
+                                if(comparison=="Compare"){
+                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        preview?.let{before->Column(Modifier.weight(1f)){Text("Before");Image(before,"Original body photo",Modifier.fillMaxWidth().height(260.dp),contentScale=ContentScale.Fit)}}
+                                        Column(Modifier.weight(1f)){Text("After");Image(image,"AI generated outfit",Modifier.fillMaxWidth().height(260.dp),contentScale=ContentScale.Fit)}
+                                    }
+                                } else {
+                                    val shown=if(comparison=="Before") preview else image
+                                    shown?.let { Image(it,comparison,Modifier.fillMaxWidth().height(360.dp),contentScale=ContentScale.Fit) }
+                                }
+                                Text("AI appearance preview, not measured fit. Check your skin tone, face and garment details against the original.")
                             }
                             TextButton(enabled=!generating,onClick={photo=null;preview=null;garmentUri=null;garmentPreview=null;resultImage=null;consent=false;generationError=null;devToken=""}){Text("Clear images and token")}
-                        }else Text("AI generation is available only in the local debug build.")
+                        }else Text("AI generation is available only in the development build.")
                         listOf("Live AR","360° precision fitting").forEach { mode ->
                             Surface(shape=RoundedCornerShape(20.dp),color=panel,modifier=Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(20.dp)){Text(mode,fontSize=22.sp);Text("Coming later · engine not connected")}
