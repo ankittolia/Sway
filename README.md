@@ -18,3 +18,6 @@ Domain tests and Swift parser can run on Linux; full Gradle/Xcode builds, genera
 - Android photo preview currently requires API 28+; iOS uses PhotosPicker. Neither uploads photos. No actual try-on or AR yet.
 - Internal module and bundle identifiers retain Mirror to avoid unnecessary migration; SWAY is a working brand pending clearance.
 - Verified: Kotlin JVM smoke tests (including restore, malformed data, reset and filters); Swift parser. Not verified: native compilation, UI behavior, dependency security or device builds.
+
+## Cloud try-on v0.4 (development)
+See [browser-only cloud setup](docs/CLOUD_TRY_ON.md) for the sample-only Hugging Face + Cloudflare integration. The older local-only status above describes Sprint 2; the Android debug cloud flow is not yet live-validated.
