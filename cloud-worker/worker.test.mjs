@@ -48,3 +48,34 @@ test('Modal reserves quota then returns private preview, with no fallback',async
 test('Unauthorized, capped, and unavailable beta quota fail closed',async()=>{
   for(const [decision,status] of [['unauthorized',401],['limit',429],['unexpected',503]])assert.equal((await createWorker(modalMock(decision)).fetch(await request({auth:invite}),modalEnv)).status,status);
 });
+
+
+const hfEnv={...modalEnv,SWAY_PROVIDER:'hf-dedicated',HF_DEDICATED_URL:'https://sway-owned.hf.space/render',HF_TOKEN:'hf_server_only',HF_DEDICATED_KEY:'s'.repeat(64)};
+test('Dedicated HF requires beta, a trusted host, and server-only secret',async()=>{
+  const w=createWorker(noCalls);
+  for(const override of [{SWAY_BETA_ENABLED:'false'},{HF_DEDICATED_URL:'https://evil.test/render'},{HF_DEDICATED_KEY:'short'},{HF_TOKEN:''}])
+    assert.equal((await w.fetch(await request({auth:invite}),{...hfEnv,...override})).status,503);
+  assert.equal((await w.fetch(await request({auth:token}),hfEnv)).status,401);
+});
+test('Dedicated HF reserves invite and sends no tester token to model',async()=>{
+  let calls=0;
+  const response=await createWorker(async(url,init)=>{
+    if(++calls===1){assert.match(String(url),/sway_reserve_beta_try_on$/);return Response.json('ok');}
+    assert.equal(String(url),hfEnv.HF_DEDICATED_URL);
+    assert.equal(init.headers.Authorization,'Bearer hf_server_only');
+    assert.equal(init.headers['X-Sway-Key'],hfEnv.HF_DEDICATED_KEY);
+    assert.equal(init.body.get('sample_consent'),'true');
+    return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/png'}});
+  }).fetch(await request({auth:invite}),hfEnv);
+  assert.equal(response.status,200);assert.equal(calls,2);
+});
+test('Dedicated HF quota rejection never calls model or fallback',async()=>{
+  let calls=0;
+  const response=await createWorker(async()=>{calls++;return Response.json('limit');}).fetch(await request({auth:invite}),hfEnv);
+  assert.equal(response.status,429);assert.equal(calls,1);
+});
+test('Dedicated HF upstream failure never falls back',async()=>{
+  let calls=0;
+  const response=await createWorker(async()=>{if(++calls===1)return Response.json('ok');return new Response('',{status:503});}).fetch(await request({auth:invite}),hfEnv);
+  assert.equal(response.status,502);assert.equal(calls,2);
+});

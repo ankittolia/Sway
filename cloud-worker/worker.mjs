@@ -62,6 +62,7 @@ function checkedURL(value,domain){
 function configured(env){
   if(env.SWAY_SAMPLE_ONLY!=='true')return false;
   if((env.SWAY_PROVIDER||'huggingface')==='huggingface')return !!env.HF_TOKEN&&typeof env.SWAY_DEV_TOKEN==='string'&&env.SWAY_DEV_TOKEN.length>=32;
+  if(env.SWAY_PROVIDER==='hf-dedicated')return env.SWAY_BETA_ENABLED==='true'&&!!checkedURL(env.HF_DEDICATED_URL,'.hf.space')&&typeof env.HF_DEDICATED_KEY==='string'&&env.HF_DEDICATED_KEY.length>=32&&!!env.HF_TOKEN&&!!checkedURL(env.SUPABASE_URL,'.supabase.co')&&!!env.SUPABASE_SERVER_KEY;
   if(env.SWAY_PROVIDER==='modal')return env.SWAY_BETA_ENABLED==='true'&&!!checkedURL(env.MODAL_TRY_ON_URL,'.modal.run')&&!!env.MODAL_PROXY_KEY&&!!env.MODAL_PROXY_SECRET&&!!checkedURL(env.SUPABASE_URL,'.supabase.co')&&!!env.SUPABASE_SERVER_KEY;
   return false;
 }
@@ -77,10 +78,13 @@ async function reserveInvite(token,env,fetcher){
   if(result==='limit')throw new GatewayError(429,'Try-on allowance reached. Please try again later.');
   if(result!=='ok')throw new GatewayError(503,'Beta access temporarily unavailable');
 }
-async function modalPreview(person,garment,category,photoType,env,fetcher){
+async function dedicatedPreview(person,garment,category,photoType,env,fetcher){
   const form=new FormData();form.append('person',person,'person.jpg');form.append('garment',garment,'garment.jpg');
   form.set('category',category);form.set('photo_type',photoType);form.set('sample_consent','true');
-  const image=await fetcher(env.MODAL_TRY_ON_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(180000),headers:{'Modal-Key':env.MODAL_PROXY_KEY,'Modal-Secret':env.MODAL_PROXY_SECRET},body:form});
+  const useModal=env.SWAY_PROVIDER==='modal';
+  const target=useModal?env.MODAL_TRY_ON_URL:env.HF_DEDICATED_URL;
+  const auth=useModal?{'Modal-Key':env.MODAL_PROXY_KEY,'Modal-Secret':env.MODAL_PROXY_SECRET}:{Authorization:'Bearer '+env.HF_TOKEN,'X-Sway-Key':env.HF_DEDICATED_KEY};
+  const image=await fetcher(target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(180000),headers:auth,body:form});
   if(!image.ok){await image.body?.cancel();throw new GatewayError(image.status===429?429:502,'Cloud GPU unavailable. Please try again later.');}
   return imageResponse(image);
 }
@@ -90,8 +94,8 @@ export function createWorker(fetcher=fetch){return {async fetch(request,env){
   if(path!=='/v1/try-on'||request.method!=='POST')return json(404,{error:'Not found'});
   if(!configured(env))return json(503,{error:'Sample-only try-on is not configured'});
   const auth=request.headers.get('authorization')||'';
-  const useModal=env.SWAY_PROVIDER==='modal';
-  if(auth.length>512|| (useModal ? !/^Bearer [a-f0-9]{64}$/.test(auth) : !await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN)))return json(401,{error:'Unauthorized'});
+  const useInvite=['modal','hf-dedicated'].includes(env.SWAY_PROVIDER);
+  if(auth.length>512|| (useInvite ? !/^Bearer [a-f0-9]{64}$/.test(auth) : !await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN)))return json(401,{error:'Unauthorized'});
   const len=Number(request.headers.get('content-length'));
   if(!Number.isInteger(len)||len<=0||len>MAX_BODY)return json(413,{error:'Request too large or missing length'});
   if(!request.headers.get('content-type')?.startsWith('multipart/form-data;'))return json(415,{error:'Expected multipart images'});
@@ -105,8 +109,9 @@ export function createWorker(fetcher=fetch){return {async fetch(request,env){
     if(form.get('sample_consent')!=='true')return json(400,{error:'Sample-image consent required'});
     if(!['tops','bottoms','one-pieces'].includes(category)||!['flat-lay','model'].includes(type))return json(400,{error:'Select a garment category and photo type'});
     if(!await validPhoto(person)||!await validPhoto(garment))return json(400,{error:'Use JPEG photos up to 2 MB each'});
-    if(useModal){await reserveInvite(auth.slice(7),env,fetcher);return await modalPreview(person,garment,category,type,env,fetcher);}
+    if(useInvite){await reserveInvite(auth.slice(7),env,fetcher);return await dedicatedPreview(person,garment,category,type,env,fetcher);}
     return await gradio(person,garment,category,type,env,fetcher);
   }catch(e){return json(e instanceof GatewayError?e.status:502,{error:e instanceof GatewayError?e.message:'Try-on unavailable. Please try later.'});}
 }};}
 export default createWorker();
+
