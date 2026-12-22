@@ -74,6 +74,7 @@ async function reserveInvite(token,env,fetcher){
   if(!res.ok){await res.body?.cancel();throw new GatewayError(503,'Beta access temporarily unavailable');}
   const result=JSON.parse(await boundedText(res,1000));
   if(result==='unauthorized')throw new GatewayError(401,'Invalid beta access code');
+  if(result==='paused')throw new GatewayError(503,'Beta try-on is temporarily paused. Please try again later.');
   if(result==='limit')throw new GatewayError(429,'Try-on allowance reached. Please try again later.');
   if(result!=='ok')throw new GatewayError(503,'Beta access temporarily unavailable');
 }
