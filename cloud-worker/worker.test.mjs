@@ -75,3 +75,27 @@ test('Dedicated GPU busy response cannot fall back',async()=>{
   const res=await createWorker(async()=>{if(++calls===1)return Response.json('ok');return new Response('',{status:429});}).fetch(await request({auth:invite}),hfEnv);
   assert.equal(res.status,429);assert.equal(calls,2);
 });
+
+test('Remote beta pause rejects a valid invite without sending images to GPU',async()=>{
+  let calls=0;
+  const res=await createWorker(async(url)=>{
+    calls++;assert.match(String(url),/sway_reserve_beta_try_on$/);return Response.json('paused');
+  }).fetch(await request({auth:invite}),hfEnv);
+  assert.equal(res.status,503);assert.equal(calls,1);
+  assert.match((await res.json()).error,/temporarily paused/);
+});
+test('Remote pause and re-enable take effect without rebuilding the Worker',async()=>{
+  let decision='paused', gpuCalls=0;
+  const w=createWorker(async(url)=>{
+    if(String(url).endsWith('sway_reserve_beta_try_on'))return Response.json(decision);
+    gpuCalls++;return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/png'}});
+  });
+  assert.equal((await w.fetch(await request({auth:invite}),hfEnv)).status,503);
+  assert.equal(gpuCalls,0);
+  decision='ok';
+  assert.equal((await w.fetch(await request({auth:invite}),hfEnv)).status,200);
+  assert.equal(gpuCalls,1);
+  decision='limit';
+  assert.equal((await w.fetch(await request({auth:invite}),hfEnv)).status,429);
+  assert.equal(gpuCalls,1);
+});
