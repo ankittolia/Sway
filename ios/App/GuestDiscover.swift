@@ -31,7 +31,7 @@ private let guestSession:URLSession = {
     let config=URLSessionConfiguration.ephemeral
     config.httpShouldSetCookies=false;config.httpCookieStorage=nil;config.urlCache=nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    config.timeoutIntervalForRequest=25;config.timeoutIntervalForResource=30
+    config.timeoutIntervalForRequest=25;config.timeoutIntervalForResource=30;config.httpMaximumConnectionsPerHost=4
     return URLSession(configuration:config,delegate:NoGuestRedirect(),delegateQueue:nil)
 }()
 private func guestBytes(_ request:URLRequest,limit:Int,image:Bool=false) async throws -> Data {
@@ -68,8 +68,8 @@ private func guestPage(params:[String:String]) async throws -> GuestPage{
     for p in products.prefix(20){
         guard let pid=p["id"] as? String,let title=p["title"] as? String,let offers=p["offers"] as? [[String:Any]] else{continue}
         for o in offers.prefix(50){
-            guard let oid=o["id"] as? String,let seller=o["seller"] as? [String:Any],let name=seller["name"] as? String,let domain=seller["domain"] as? String,let link=safeGuestURL(o["url"] as? String),let price=o["price"] as? [String:Any],let amount=price["amount"] as? Int,let currency=price["currency"] as? String else{continue}
-            let id="\(pid):\(domain):\(oid)";guard seen.insert(id).inserted else{continue}
+            guard o["id"] is String,let seller=o["seller"] as? [String:Any],let name=seller["name"] as? String,let domain=seller["domain"] as? String,let link=safeGuestURL(o["url"] as? String),let price=o["price"] as? [String:Any],let amount=price["amount"] as? Int,let currency=price["currency"] as? String else{continue}
+            let id="\(pid):\(domain)";guard seen.insert(id).inserted else{continue}
             let optionText=(o["options"] as? [[String:Any]] ?? []).compactMap{opt->String? in guard let n=opt["name"] as? String,let v=opt["label"] as? String else{return nil};return n+": "+v}.joined(separator:" · ")
             let image=safeGuestURL(o["image_url"] as? String) ?? safeGuestURL(p["image_url"] as? String)
             let formatter=NumberFormatter();formatter.numberStyle = .currency;formatter.currencyCode=currency
@@ -80,15 +80,15 @@ private func guestPage(params:[String:String]) async throws -> GuestPage{
     return GuestPage(looks:looks,cursor:root["next_cursor"] as? String)
 }
 
-private func guestDisplayURL(_ original:URL)->URL{
+private func guestDisplayURL(_ original:URL,width:Int)->URL{
     guard var c=URLComponents(url:original,resolvingAgainstBaseURL:false),c.host=="cdn.shopify.com",c.fragment==nil else{return original}
     let items=c.queryItems ?? []
     guard !items.contains(where:{["width","height","signature","token"].contains($0.name)}) else{return original}
-    c.queryItems=items+[URLQueryItem(name:"width",value:"1080")]
+    c.queryItems=items+[URLQueryItem(name:"width",value:String(width))]
     return c.url ?? original
 }
-private func loadGuestPhoto(_ url:URL) async -> UIImage? {
-    guard url.host=="cdn.shopify.com",let data=try? await guestBytes(URLRequest(url:guestDisplayURL(url),timeoutInterval:12),limit:8_000_000,image:true),!Task.isCancelled else{return nil}
+private func loadGuestPhoto(_ url:URL,width:Int=1080) async -> UIImage? {
+    guard url.host=="cdn.shopify.com",let data=try? await guestBytes(URLRequest(url:guestDisplayURL(url,width:width),timeoutInterval:12),limit:8_000_000,image:true),!Task.isCancelled else{return nil}
     return guestThumbnail(data)
 }
 struct GuestDiscover:View {
@@ -100,6 +100,8 @@ struct GuestDiscover:View {
     @State private var color=""
     @State private var budget=""
     @State private var filters=false
+    @State private var gridMode=true
+    @State private var gridAnchor:String?
     @State private var page:GuestPage?
     @State private var index=0
     @State private var applied:[String:String]=[:]
@@ -117,7 +119,7 @@ struct GuestDiscover:View {
     @State private var offset=CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var look:GuestLook? {guard let page,page.looks.indices.contains(index) else{return nil};return page.looks[index]}
-    private var photoURLs:[URL] {guard let page else{return []};return Array(page.looks.dropFirst(index).prefix(3).compactMap(\.image))}
+    private var photoURLs:[URL] {guard !gridMode,!showSaved,let page else{return []};return Array(page.looks.dropFirst(index).prefix(3).compactMap(\.image))}
     private func search(next:Bool=false){
         guard !busy, !(next && paging) else{return}
         var params:[String:String]
@@ -126,7 +128,7 @@ struct GuestDiscover:View {
             let dollars=Int(budget)
             if !budget.isEmpty && !(dollars.map{(1...99999).contains($0)} ?? false){status="Enter a valid whole-dollar budget.";return}
             params=["q":String(query.prefix(120)),"category":category,"shop":shop,"size":String(size.prefix(40)),"color":String(color.prefix(40)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
-            page=nil;index=0;photos=[:];unavailable=[];attemptedCursor=nil
+            page=nil;index=0;photos=[:];unavailable=[];attemptedCursor=nil;gridAnchor=nil
         }
         work?.cancel();generation=UUID();let id=generation;busy = !next;paging=next;status=""
         work=Task{@MainActor in
@@ -138,10 +140,13 @@ struct GuestDiscover:View {
                 let previous=page
                 var seen=Set<String>()
                 let combined=((next ? previous?.looks ?? [] : [])+value.looks).filter{seen.insert($0.id).inserted}
-                let drop=min(max(0,combined.count-120),index)
+                let anchorIndex=gridAnchor.flatMap{anchor in combined.firstIndex(where:{$0.id==anchor})} ?? 0
+                let consumed=max(0,(gridMode ? anchorIndex : index)-24)
+                let drop=min(max(0,combined.count-240),consumed)
                 page=GuestPage(looks:Array(combined.dropFirst(drop)),cursor:next && value.cursor==previous?.cursor ? nil:value.cursor)
                 index=max(0,index-drop);params.removeValue(forKey:"cursor");applied=params
-                if value.looks.isEmpty{status="No more matching products."}
+                if next && combined.count==(previous?.looks.count ?? 0){attemptedCursor=page?.cursor;status="No new products on this page."}
+                else if value.looks.isEmpty{status="No more matching products."}
                 else if index>=combined.count-drop{status="No new products. Try another category."}
             }catch{if !Task.isCancelled,generation==id{status=(error as? GuestFailure)?.message ?? "Couldn't load products. Try again."}}
         }
@@ -163,11 +168,34 @@ struct GuestDiscover:View {
                     }
                 }else{
                     HStack{Image(systemName:"magnifyingglass");TextField("Find your next look",text:$query).submitLabel(.search).onSubmit{search()}}.padding(14).background(.secondary.opacity(0.12),in:Capsule()).disabled(busy)
-                    HStack{Button("Search"){search()}.buttonStyle(.borderedProminent);Button{filters=true}label:{Label("Filters",systemImage:"slider.horizontal.3")}.buttonStyle(.bordered)}.disabled(busy)
+                    HStack{Button("Search"){search()}.buttonStyle(.borderedProminent);Button{filters=true}label:{Label("Filters",systemImage:"slider.horizontal.3")}.buttonStyle(.bordered);Spacer();Button{gridMode.toggle();if !gridMode,let anchor=gridAnchor,let visible=page?.looks.firstIndex(where:{$0.id==anchor}){index=visible}}label:{Label(gridMode ? "Swipe":"Grid",systemImage:gridMode ? "rectangle.stack":"square.grid.2x2")}.buttonStyle(.bordered)}.disabled(busy)
                     ScrollView(.horizontal,showsIndicators:false){HStack{ForEach(guestCategories,id:\.self){c in chip(c.capitalized,selected:category==c){category=c;search()}}}}
                     if !retailers.isEmpty{
                         ScrollView(.horizontal,showsIndicators:false){HStack{chip("All retailers",selected:shop.isEmpty){shop="";search()};ForEach(retailers.keys.sorted{(retailers[$0] ?? $0)<(retailers[$1] ?? $1)},id:\.self){domain in chip(retailers[domain] ?? domain,selected:shop==domain){shop=domain;search()}}}}
                     }
+                    if gridMode{
+                        let looks=page?.looks ?? []
+                        let nearTail=Set(looks.suffix(4).map(\.id))
+                        LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],alignment:.leading,spacing:14){
+                            ForEach(looks){item in
+                                GuestGridCard(item:item,saved:saved[item.id] != nil,onSave:{
+                                    if saved[item.id] != nil{saved.removeValue(forKey:item.id)}
+                                    else if saved.count<100{saved[item.id]=item}
+                                }).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
+                                    guard nearTail.contains(item.id),let cursor=page?.cursor,cursor != attemptedCursor else{return}
+                                    do{try await Task.sleep(for:.milliseconds(550))}catch{return}
+                                    if gridMode && !showSaved && page?.cursor==cursor && cursor != attemptedCursor{search(next:true)}
+                                }
+                            }
+                            if busy && looks.isEmpty{ForEach(0..<4,id:\.self){_ in GuestGridSkeleton()}}
+                        }.scrollTargetLayout()
+                        if busy || paging{GuestLoadingBar(label:paging ? "Finding more looks…":"Finding your next looks…")}
+                        if !busy && !paging{
+                            if !status.isEmpty{Text(status).font(.subheadline)}else if looks.isEmpty{Text("No matching looks")}
+                            if page?.cursor != nil || looks.isEmpty{Button(looks.isEmpty || !status.isEmpty ? "Try again":"More looks"){search(next:page?.cursor != nil)}.buttonStyle(.bordered)}
+                            else{Text("You’re all caught up").font(.caption).foregroundStyle(.secondary)}
+                        }
+                    }else{
                     if busy || paging{GuestLoadingBar(label:paging && look != nil ? "Finding more looks…":"Finding your next looks…")}
                     if let look{
                         VStack(alignment:.leading,spacing:10){
@@ -197,11 +225,13 @@ struct GuestDiscover:View {
                     }
                     if !status.isEmpty && look != nil{Text(status).font(.subheadline)}
                     if !busy && !paging && page?.cursor != nil && look != nil{Button("More looks"){search(next:true)}.buttonStyle(.bordered)}
+                    }
                     Text("Live retailer listings · verify price and availability at checkout.").font(.caption).foregroundStyle(.secondary)
                     Button("Explore sample collection",action:onSamples)
                 }
             }
         }
+        .scrollPosition(id:$gridAnchor)
         .task{
             if page==nil && !busy{search()}
             while !Task.isCancelled{
@@ -266,5 +296,44 @@ private struct GuestLoadingCard:View{
             RoundedRectangle(cornerRadius:8).fill(Color.secondary.opacity(0.12)).frame(width:128,height:15)
             Capsule().fill(Color.accentColor.opacity(0.13)).frame(height:48)
         }.accessibilityHidden(true)
+    }
+}
+
+private struct GuestGridSkeleton:View{
+    var body:some View{
+        VStack(alignment:.leading,spacing:6){
+            RoundedRectangle(cornerRadius:16).fill(Color.secondary.opacity(0.12)).aspectRatio(4.0/5.0,contentMode:.fit)
+            RoundedRectangle(cornerRadius:6).fill(Color.secondary.opacity(0.12)).frame(height:14)
+            RoundedRectangle(cornerRadius:6).fill(Color.secondary.opacity(0.12)).frame(width:72,height:14)
+        }.accessibilityHidden(true)
+    }
+}
+private struct GuestGridCard:View{
+    let item:GuestLook
+    let saved:Bool
+    let onSave:()->Void
+    @State private var photo:UIImage?
+    @State private var complete=false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body:some View{
+        VStack(alignment:.leading,spacing:5){
+            Link(destination:item.link){
+                ZStack{
+                    Color.secondary.opacity(0.12)
+                    if let photo{Image(uiImage:photo).resizable().scaledToFit().transition(.opacity)}
+                    else if complete{Text("Photo unavailable").font(.caption).foregroundStyle(.secondary)}
+                    else{ProgressView().tint(.accentColor).accessibilityLabel("Loading photo")}
+                }.aspectRatio(4.0/5.0,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:16))
+                    .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:photo != nil)
+            }.accessibilityLabel(item.title)
+            Text(item.seller).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Link(destination:item.link){Text(item.title).font(.subheadline).lineLimit(2).foregroundStyle(.primary)}
+            HStack{Text(item.price).font(.subheadline);Spacer();Button(action:onSave){Image(systemName:saved ? "heart.fill":"heart").frame(minWidth:44,minHeight:44)}.buttonStyle(.plain).accessibilityLabel(saved ? "Remove saved look":"Save look")}
+        }
+        .task(id:item.image){
+            complete=false;photo=nil
+            if let url=item.image{let loaded=await loadGuestPhoto(url,width:540);guard !Task.isCancelled else{return};photo=loaded}
+            complete=true
+        }.onDisappear{photo=nil;complete=false}
     }
 }

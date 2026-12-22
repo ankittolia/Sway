@@ -11,6 +11,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -84,17 +90,17 @@ private suspend fun loadGuestPage(params:Map<String,String>):GuestPage=withConte
             val label=NumberFormat.getCurrencyInstance().apply{this.currency=Currency.getInstance(currency)}.format(amount/100.0)
             val opts=o.optJSONArray("options");val options=(0 until (opts?.length()?:0)).map{n->opts!!.getJSONObject(n).let{it.getString("name")+": "+it.getString("label")}}.joinToString(" · ")
             val image=o.optString("image_url").takeUnless{it.isBlank()||it=="null"}?:p.optString("image_url").takeUnless{it.isBlank()||it=="null"}
-            looks+=GuestLook(p.getString("id")+":"+seller.getString("domain")+":"+o.getString("id"),p.getString("title"),seller.getString("name"),seller.getString("domain"),label,options,link,image)
+            looks+=GuestLook(p.getString("id")+":"+seller.getString("domain"),p.getString("title"),seller.getString("name"),seller.getString("domain"),label,options,link,image)
         }
     }
     GuestPage(looks.distinctBy{it.id},root.optString("next_cursor").takeUnless{it.isBlank()||it=="null"})
 }
-private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispatchers.IO){
+private suspend fun guestImageFor(value:String?,width:Int=1080):ImageBitmap?=withContext(Dispatchers.IO){
     val url=value?.let(::guestSafeHttps) ?: return@withContext null
     // Only the known public Shopify CDN, no credentials, redirect, or arbitrary hosts.
     if(url.host!="cdn.shopify.com")return@withContext null
     // Preserve the original product link; request a smaller display-only CDN image.
-    val displayUrl=if(url.query?.split("&")?.any{it.substringBefore("=") in listOf("width","height","signature","token")}==true || url.ref!=null)url else URL(url.toExternalForm()+(if(url.query==null)"?" else "&")+"width=1080")
+    val displayUrl=if(url.query?.split("&")?.any{it.substringBefore("=") in listOf("width","height","signature","token")}==true || url.ref!=null)url else URL(url.toExternalForm()+(if(url.query==null)"?" else "&")+"width="+width)
     guestBitmap(guestRequestBytes(displayUrl,8_000_000,expectImage=true))
 }
 @Composable internal fun GuestDiscover(onSamples:()->Unit){
@@ -102,6 +108,8 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
     var filters by remember{mutableStateOf(false)};var showSaved by remember{mutableStateOf(false)}
+    var gridMode by remember{mutableStateOf(true)};val gridState=rememberLazyGridState()
+    val imageSlots=remember{Semaphore(4)}
     var page by remember{mutableStateOf<GuestPage?>(null)};var applied by remember{mutableStateOf<Map<String,String>>(emptyMap())}
     var index by remember{mutableIntStateOf(0)};var busy by remember{mutableStateOf(false)};var status by remember{mutableStateOf("")}
     var job by remember{mutableStateOf<Job?>(null)};var generation by remember{mutableIntStateOf(0)}
@@ -113,7 +121,7 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
         val dollars=budget.trim().toIntOrNull()
         if(!next&&budget.isNotBlank()&&(dollars==null||dollars !in 1..99999)){status="Enter a valid whole-dollar budget.";return}
         val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to q.trim(),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
-        if(!next){page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null}
+        if(!next){page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null;scope.launch{gridState.scrollToItem(0)}}
         else attemptedCursor=page?.cursor
         job?.cancel();val id=++generation;busy=!next;paging=next;status=""
         job=scope.launch{
@@ -124,11 +132,13 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
                 val previous=page
                 val combined=if(next&&previous!=null)(previous.looks+loaded.looks).distinctBy{it.id}else loaded.looks
                 // Bound the session deck; keep a small undo window when paging.
-                val drop=(combined.size-120).coerceAtLeast(0).coerceAtMost(index)
+                val consumed=if(gridMode)(gridState.firstVisibleItemIndex-24).coerceAtLeast(0) else (index-24).coerceAtLeast(0)
+                val drop=(combined.size-240).coerceAtLeast(0).coerceAtMost(consumed)
                 page=GuestPage(combined.drop(drop),loaded.cursor.takeUnless{next&&it==previous?.cursor})
                 index=(index-drop).coerceAtLeast(0)
                 applied=params-"cursor"
-                if(loaded.looks.isEmpty())status="No more matching products."
+                if(next&&combined.size==(previous?.looks?.size?:0)){attemptedCursor=page?.cursor;status="No new products on this page."}
+                else if(loaded.looks.isEmpty())status="No more matching products."
                 else if(index>=combined.size-drop)status="No new products. Try another category."
             }catch(e:CancellationException){throw e}catch(e:Exception){if(generation==id)status=(e as? IllegalStateException)?.message?:"Couldn't load products. Try again."}
             finally{if(generation==id){busy=false;paging=false}}
@@ -140,8 +150,8 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
     }
     val current=page?.looks?.getOrNull(index)
     // Only prefetch the current and next two photos; no disk cache or credentials.
-    LaunchedEffect(page,index){
-        val urls=page?.looks?.drop(index)?.take(3)?.mapNotNull{it.image}?.distinct().orEmpty()
+    LaunchedEffect(page,index,gridMode,showSaved){
+        val urls=if(gridMode||showSaved)emptyList() else page?.looks?.drop(index)?.take(3)?.mapNotNull{it.image}?.distinct().orEmpty()
         photos.keys.toList().filter{it !in urls}.forEach{photos.remove(it)}
         unavailable.keys.toList().filter{it !in urls}.forEach{unavailable.remove(it)}
         coroutineScope {
@@ -152,15 +162,26 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
             }}
         }
     }
+    LaunchedEffect(gridMode,showSaved,page?.cursor,page?.looks?.size){
+        if(!gridMode||showSaved)return@LaunchedEffect
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.maxOfOrNull{it.index} ?: -1 }
+            .distinctUntilChanged().collect{last->
+                val count=page?.looks?.size?:0
+                if(last>=0&&count>0&&last>=count-4){
+                    val cursor=page?.cursor
+                    if(cursor!=null&&cursor!=attemptedCursor){delay(550);if(gridMode&&!showSaved&&page?.cursor==cursor&&cursor!=attemptedCursor)load(true)}
+                }
+            }
+    }
     fun vote(keep:Boolean){val item=current?:return;if(keep&&(saved.size<100||item.id in saved))saved[item.id]=item;index++;haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Column(Modifier.fillMaxSize().then(if(gridMode&&!showSaved)Modifier else Modifier.verticalScroll(rememberScrollState())),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text("Discover",fontFamily=FontFamily.Serif,fontSize=28.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "Saved this session · ${saved.size}")}}
         if(showSaved){
             if(saved.isEmpty())Text("Save a look to revisit it here.")
             saved.values.forEach{item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
         }else{
             TextField(q,{q=it.take(120)},placeholder={Text("Find your next look")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={load()}))
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilledTonalButton(onClick={load()},enabled=!busy){Text("Search")};OutlinedButton(enabled=!busy,onClick={filters=true}){Text("Filters")}}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){FilledTonalButton(onClick={load()},enabled=!busy){Text("Search")};OutlinedButton(enabled=!busy,onClick={filters=true}){Text("Filters")};Spacer(Modifier.weight(1f));TextButton(onClick={gridMode=!gridMode;if(!gridMode)index=gridState.firstVisibleItemIndex.coerceAtMost((page?.looks?.lastIndex?:0).coerceAtLeast(0))}){Text(if(gridMode)"Swipe" else "Grid")}}
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){guestCategories.forEach{c->FilterChip(selected=category==c,enabled=!busy,onClick={category=c;load()},label={Text(c.replaceFirstChar{it.uppercase()})})}}
             if(retailers.isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=shop.isEmpty(),enabled=!busy,onClick={shop="";load()},label={Text("All retailers")})
@@ -175,6 +196,23 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
                     Button(onClick={filters=false;load()},modifier=Modifier.fillMaxWidth()){Text("Show looks")}
                 }
             }
+            if(gridMode){
+                val looks=page?.looks.orEmpty()
+                LazyVerticalGrid(columns=GridCells.Fixed(2),state=gridState,modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved)saved.remove(item.id) else if(saved.size<100)saved[item.id]=item},onShop={runCatching{uri.openUri(item.link)}})}
+                    if(busy || paging) item(span={GridItemSpan(maxLineSpan)}){GuestLoadingBar(if(paging)"Finding more looks…" else "Finding your next looks…")}
+                    if(busy&&looks.isEmpty())items(4){GuestLoadingCard(showDetails=true)}
+                    if(!busy&&!paging) item(span={GridItemSpan(maxLineSpan)}){
+                        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
+                            if(status.isNotBlank())Text(status) else if(looks.isEmpty())Text("No matching looks")
+                            if(page?.cursor!=null || looks.isEmpty())TextButton(onClick={load(page?.cursor!=null)}){Text(if(looks.isEmpty()||status.isNotBlank())"Try again" else "More looks")}
+                            else Text("You’re all caught up",style=MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+                Text("Live retailer listings · verify at checkout.",fontSize=11.sp)
+                TextButton(onClick=onSamples){Text("Explore sample collection")}
+            }else{
             if(busy || paging){GuestLoadingBar(if(paging && current!=null)"Finding more looks…" else "Finding your next looks…")}
             if(current!=null){
                 var x by remember(current.id){mutableFloatStateOf(0f)};var y by remember(current.id){mutableFloatStateOf(0f)}
@@ -200,6 +238,7 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
             if(!busy&&!paging&&page?.cursor!=null&&current!=null)TextButton(onClick={load(true)}){Text("More looks")}
             Text("Live retailer listings · verify price and availability at checkout.",fontSize=11.sp)
             TextButton(onClick=onSamples){Text("Explore sample collection")}
+            }
         }
     }
 }
@@ -223,5 +262,27 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
             Box(Modifier.fillMaxWidth(.42f).height(15.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
             Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.secondaryContainer))
         }
+    }
+}
+
+@Composable private fun GuestGridCard(item:GuestLook,saved:Boolean,slots:Semaphore,onSave:()->Unit,onShop:()->Unit){
+    var photo by remember(item.image){mutableStateOf<ImageBitmap?>(null)}
+    var complete by remember(item.image){mutableStateOf(false)}
+    LaunchedEffect(item.image){
+        if(item.image!=null)try{photo=slots.withPermit{guestImageFor(item.image,540)}}
+        catch(e:CancellationException){throw e}catch(_:Exception){}
+        complete=true
+    }
+    Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+        Box(Modifier.fillMaxWidth().aspectRatio(4f/5f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick=onShop),contentAlignment=Alignment.Center){
+            Crossfade(targetState=photo,label="gridPhoto"){bitmap->
+                if(bitmap!=null)Image(bitmap,item.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                else if(complete)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text("Photo unavailable",style=MaterialTheme.typography.labelSmall)}
+                else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.dp)}
+            }
+        }
+        Text(item.seller,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text(item.title,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.clickable(onClick=onShop))
+        Row(verticalAlignment=Alignment.CenterVertically){Text(item.price,modifier=Modifier.weight(1f));TextButton(onClick=onSave){Text(if(saved)"Saved" else "Save")}}
     }
 }
