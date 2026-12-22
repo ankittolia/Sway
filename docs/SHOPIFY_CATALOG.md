@@ -2,6 +2,11 @@
 
 The Worker uses Shopify Global Catalog MCP UCP 2026-08-25, not the retired REST endpoint. This is an authenticated, read-only developer API shared by future Android and iOS clients. No app UI changes in this PR; the existing sample decks and sample-only GPU configuration stay unchanged.
 
+## Browser-only deployment (existing development Worker)
+- In the Cloudflare Worker Settings → Builds, connect `ankittolia/Sway`, production branch `main`, root directory `cloud-worker`. Leave the build command blank; use deploy command `npx wrangler deploy --config wrangler.dashboard.jsonc`.
+- This separate configuration omits runtime vars and sets `keep_vars: true`; the original Wrangler configuration still has safe development defaults and must not be used to overwrite dashboard-managed runtime settings. Verify current vars/secrets before and after deploying. Do not switch on dedicated GPU or change quotas.
+- If the Git connection asks for new GitHub permissions, select only the SWAY repository. If the dashboard requires a new paid plan, stop. Verify `/health` and `/.well-known/ucp` after deployment.
+
 ## Enable in Cloudflare (after review)
 - Keep existing Worker vars and secrets, including try-on settings; do not replace them with sample defaults.
 - Add secrets `SHOPIFY_CLIENT_ID` (agent identity API key) and `SHOPIFY_CLIENT_SECRET`.
