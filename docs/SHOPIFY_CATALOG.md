@@ -1,0 +1,26 @@
+# Shopify discovery — developer integration
+
+The Worker uses Shopify Global Catalog MCP UCP 2026-08-25, not the retired REST endpoint. This is an authenticated, read-only developer API shared by future Android and iOS clients. No app UI changes in this PR; the existing sample decks and sample-only GPU configuration stay unchanged.
+
+## Enable in Cloudflare (after review)
+- Keep existing Worker vars and secrets, including try-on settings; do not replace them with sample defaults.
+- Add secrets `SHOPIFY_CLIENT_ID` (agent identity API key) and `SHOPIFY_CLIENT_SECRET`.
+- Ensure `SWAY_DEV_TOKEN` is at least 32 characters, server-side and not embedded in mobile code.
+- Deploy the merged Worker bundle (includes catalog.mjs). Confirm the public `/.well-known/ucp` profile is accessible at the existing worker hostname. If moving to another hostname, update PROFILE_URL first.
+- Set `SWAY_CATALOG_ENABLED` to the string `true` only for a controlled developer smoke test. Default off. Keep the flag synced with deployment configuration. No Supabase migration or buyer OAuth redirect is needed for this path.
+- GET /health reports catalog configuration, not live upstream access.
+- GET /v1/catalog/search?category=jackets&size=M&color=Black&max_price_cents=10000 with Authorization: Bearer <SWAY_DEV_TOKEN>. Optional q, shop (exact domain), cursor (opaque provider cursor), limit (1–20, default 12). US market only. Categories: all, jackets, shirts, t-shirts, pants, hats, sunglasses, shoes, dresses.
+- Confirm real merchant offers, prices in minor currency units, availability, image URLs and exact attributed product links. Empty results must not be treated as provider failure. 401 = invalid developer code; 429 = busy; 502 = upstream failure; 503 = disabled/unconfigured. No automatic retry or fallback to fake products.
+
+## Security and product constraints
+Credentials are sent only to Shopify's fixed OAuth endpoint and its fixed catalog endpoint (access token only). No photo uploads, no buyer identity, no cart/checkout writes. Product results are uncached, with a bounded request/response and isolate-local token reuse and admission guard. Developer token is not a tester credential; before a beta, add distributed rate limiting and scoped tester access independent of GPU quotas. No claim of unlimited or free throughput.
+
+Shopify's usage guidelines prohibit bulk catalog harvesting, a standing product database without consent, and AI training without permission. Preserve product attribution. Product images are for the associated listing; never route them to try-on/model vendors unless appropriate permission is confirmed. The API returns try_on_allowed:false explicitly. User preferences can be kept separately from product metadata; refresh saved product references on demand. Retailer coverage must be verified against actual returned offers, not assumed.
+
+## Validation
+Run `node --test cloud-worker/*.test.mjs`. These are mocked protocol and gateway tests, not a live Shopify account verification. Actual credential scope, UCP negotiation, usage limits, product coverage, policy approval, native app UI and live deployment remain unverified.
+
+References:
+- https://shopify.dev/docs/agents/get-started/authentication
+- https://shopify.dev/docs/agents/catalog/global-catalog
+- https://shopify.dev/docs/agents/catalog#usage-guidelines
