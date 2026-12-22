@@ -1,0 +1,77 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createWorker} from './worker.mjs';
+const token='x'.repeat(40), env={SWAY_SAMPLE_ONLY:'true',HF_TOKEN:'hf_test',SWAY_DEV_TOKEN:token};
+const jpeg=new File([new Uint8Array([255,216,255,217])],'a.jpg',{type:'image/jpeg'});
+async function request({consent='true',auth=token,category='tops',image=jpeg}={}){
+  const form=new FormData();form.set('person',image);form.set('garment',jpeg);form.set('sample_consent',consent);form.set('category',category);form.set('photo_type','flat-lay');
+  const draft=new Request('https://sway.test/v1/try-on',{method:'POST',body:form});const body=await draft.arrayBuffer();
+  return new Request(draft.url,{method:'POST',headers:{'Content-Type':draft.headers.get('Content-Type'),'content-length':String(body.byteLength),authorization:'Bearer '+auth},body});
+}
+const noCalls=()=>{throw new Error('Unexpected network call');};
+test('health and disabled default',async()=>{const w=createWorker(noCalls);assert.equal((await (await w.fetch(new Request('https://sway.test/health'),{})).json()).try_on,false);assert.equal((await w.fetch(await request(),{})).status,503);});
+test('wrong token, no consent, bad category, bad image rejected',async()=>{const w=createWorker(noCalls);for(const [input,status] of [[{auth:'wrong'},401],[{consent:'false'},400],[{category:'hats'},400],[{image:new File(['not jpeg'],'bad.jpg',{type:'image/jpeg'})},400]])assert.equal((await w.fetch(await request(input),env)).status,status);});
+function provider({resultUrl='https://fashn-ai-fashn-vton-1-5.hf.space/gradio_api/file=/tmp/result.webp',failure=false}={}){let step=0;return async(url,init)=>{assert.equal(init.headers.Authorization,'Bearer hf_test');step++;if(step===1){assert.match(String(url),/\/upload$/);assert.equal(init.body.getAll('files').length,2);return Response.json(['/tmp/person.jpg','/tmp/garment.jpg']);}if(step===2){assert.match(String(url),/\/call\/try_on$/);const data=JSON.parse(init.body).data;assert.deepEqual(data.slice(2),['tops','flat-lay',50,1.5,42,true]);return failure?new Response('',{status:429}):Response.json({event_id:'test123'});}if(step===3)return new Response('event: heartbeat\ndata: null\n\nevent: complete\ndata: '+JSON.stringify([{url:resultUrl}])+'\n\n');assert.equal(step,4);return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/webp'}});};}
+test('mocked upload, generation and image streaming',async()=>{const response=await createWorker(provider()).fetch(await request(),env);assert.equal(response.status,200);assert.equal(response.headers.get('Cache-Control'),'no-store');assert.deepEqual(new Uint8Array(await response.arrayBuffer()),new Uint8Array([1,2,3]));});
+test('reject external result URL and map quota error',async()=>{assert.equal((await createWorker(provider({resultUrl:'https://evil.test/file'})).fetch(await request(),env)).status,502);assert.equal((await createWorker(provider({failure:true})).fetch(await request(),env)).status,429);});
+const invite='a'.repeat(64);
+const hfEnv={SWAY_SAMPLE_ONLY:'true',SWAY_BETA_ENABLED:'true',SUPABASE_URL:'https://sway-test.supabase.co',SUPABASE_SERVER_KEY:'sb_secret_test',SWAY_PROVIDER:'hf-dedicated',HF_DEDICATED_URL:'https://sway-owned.hf.space/render',HF_TOKEN:'hf_server_only',HF_DEDICATED_KEY:'s'.repeat(64)};
+test('Dedicated HF requires beta, a trusted host, and server-only secret',async()=>{
+  const w=createWorker(noCalls);
+  for(const override of [{SWAY_BETA_ENABLED:'false'},{HF_DEDICATED_URL:'https://evil.test/render'},{HF_DEDICATED_KEY:'short'},{HF_TOKEN:''}])
+    assert.equal((await w.fetch(await request({auth:invite}),{...hfEnv,...override})).status,503);
+  assert.equal((await w.fetch(await request({auth:token}),hfEnv)).status,401);
+});
+test('Dedicated HF reserves invite and sends no tester token to model',async()=>{
+  let calls=0;
+  const response=await createWorker(async(url,init)=>{
+    if(++calls===1){
+      assert.equal(String(url),'https://sway-test.supabase.co/rest/v1/rpc/sway_reserve_beta_try_on');
+      assert.equal(init.headers.apikey,'sb_secret_test');
+      const digest=JSON.parse(init.body).p_digest;
+      assert.match(digest,/^[a-f0-9]{64}$/);
+      assert.equal(digest,Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite))).toString('hex'));
+      return Response.json('ok');
+    }
+    assert.equal(String(url),hfEnv.HF_DEDICATED_URL);
+    assert.equal(init.headers.Authorization,'Bearer hf_server_only');
+    assert.equal(init.headers['X-Sway-Key'],hfEnv.HF_DEDICATED_KEY);
+    assert.equal(init.body.get('sample_consent'),'true');
+    return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/png'}});
+  }).fetch(await request({auth:invite}),hfEnv);
+  assert.equal(response.status,200);assert.equal(calls,2);
+  assert.equal(response.headers.get('Cache-Control'),'no-store');
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()),new Uint8Array([1,2,3]));
+});
+test('Dedicated HF quota rejection never calls model or fallback',async()=>{
+  let calls=0;
+  const response=await createWorker(async()=>{calls++;return Response.json('limit');}).fetch(await request({auth:invite}),hfEnv);
+  assert.equal(response.status,429);assert.equal(calls,1);
+});
+test('Dedicated HF upstream failure never falls back',async()=>{
+  let calls=0;
+  const response=await createWorker(async()=>{if(++calls===1)return Response.json('ok');return new Response('',{status:503});}).fetch(await request({auth:invite}),hfEnv);
+  assert.equal(response.status,502);assert.equal(calls,2);
+});
+
+test('Unknown provider and removed provider fail closed, with no upstream calls',async()=>{
+  let calls=0;const w=createWorker(()=>{calls++;throw new Error('unexpected network');});
+  for(const name of ['modal','unknown']){
+    const config={...hfEnv,SWAY_PROVIDER:name};
+    assert.equal((await (await w.fetch(new Request('https://sway.test/health'),config)).json()).try_on,false);
+    assert.equal((await w.fetch(await request({auth:invite}),config)).status,503);
+  }
+  assert.equal(calls,0);
+});
+test('Dedicated HF invalid or unavailable quota never reaches GPU',async()=>{
+  for(const [decision,status] of [['unauthorized',401],['unexpected',503],[null,503]]){
+    let calls=0;
+    const res=await createWorker(async()=>{calls++;return decision===null?new Response('',{status:500}):Response.json(decision);}).fetch(await request({auth:invite}),hfEnv);
+    assert.equal(res.status,status);assert.equal(calls,1);
+  }
+});
+test('Dedicated GPU busy response cannot fall back',async()=>{
+  let calls=0;
+  const res=await createWorker(async()=>{if(++calls===1)return Response.json('ok');return new Response('',{status:429});}).fetch(await request({auth:invite}),hfEnv);
+  assert.equal(res.status,429);assert.equal(calls,2);
+});
