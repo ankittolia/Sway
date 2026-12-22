@@ -14,3 +14,37 @@ test('wrong token, no consent, bad category, bad image rejected',async()=>{const
 function provider({resultUrl='https://fashn-ai-fashn-vton-1-5.hf.space/gradio_api/file=/tmp/result.webp',failure=false}={}){let step=0;return async(url,init)=>{assert.equal(init.headers.Authorization,'Bearer hf_test');step++;if(step===1){assert.match(String(url),/\/upload$/);assert.equal(init.body.getAll('files').length,2);return Response.json(['/tmp/person.jpg','/tmp/garment.jpg']);}if(step===2){assert.match(String(url),/\/call\/try_on$/);const data=JSON.parse(init.body).data;assert.deepEqual(data.slice(2),['tops','flat-lay',50,1.5,42,true]);return failure?new Response('',{status:429}):Response.json({event_id:'test123'});}if(step===3)return new Response('event: heartbeat\ndata: null\n\nevent: complete\ndata: '+JSON.stringify([{url:resultUrl}])+'\n\n');assert.equal(step,4);return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/webp'}});};}
 test('mocked upload, generation and image streaming',async()=>{const response=await createWorker(provider()).fetch(await request(),env);assert.equal(response.status,200);assert.equal(response.headers.get('Cache-Control'),'no-store');assert.deepEqual(new Uint8Array(await response.arrayBuffer()),new Uint8Array([1,2,3]));});
 test('reject external result URL and map quota error',async()=>{assert.equal((await createWorker(provider({resultUrl:'https://evil.test/file'})).fetch(await request(),env)).status,502);assert.equal((await createWorker(provider({failure:true})).fetch(await request(),env)).status,429);});
+const invite='a'.repeat(64);
+const modalEnv={SWAY_SAMPLE_ONLY:'true',SWAY_PROVIDER:'modal',SWAY_BETA_ENABLED:'true',MODAL_TRY_ON_URL:'https://sway-test.modal.run/',MODAL_PROXY_KEY:'wk-test',MODAL_PROXY_SECRET:'ws-test',SUPABASE_URL:'https://sway-test.supabase.co',SUPABASE_SERVER_KEY:'sb_secret_test'};
+function modalMock(decision='ok',status=200){
+  let calls=0;
+  return async(url,init)=>{
+    calls++;
+    if(calls===1){
+      assert.equal(String(url),'https://sway-test.supabase.co/rest/v1/rpc/sway_reserve_beta_try_on');
+      assert.equal(init.headers.apikey,'sb_secret_test');
+      const digest=JSON.parse(init.body).p_digest;
+      assert.match(digest,/^[a-f0-9]{64}$/);assert.notEqual(digest,invite);
+      return Response.json(decision);
+    }
+    assert.equal(decision,'ok');assert.equal(String(url),modalEnv.MODAL_TRY_ON_URL);
+    assert.equal(init.headers['Modal-Key'],'wk-test');assert.equal(init.headers['Modal-Secret'],'ws-test');
+    assert.equal(init.body.get('sample_consent'),'true');
+    assert.equal(init.headers.Authorization,undefined);
+    return new Response(new Uint8Array([1,2,3]),{status,headers:{'Content-Type':'image/png'}});
+  };
+}
+test('Modal requires explicit beta config and unique invite code',async()=>{
+  assert.equal((await createWorker(noCalls).fetch(await request({auth:invite}),{...modalEnv,SWAY_BETA_ENABLED:'false'})).status,503);
+  assert.equal((await createWorker(noCalls).fetch(await request({auth:token}),modalEnv)).status,401);
+  assert.equal((await createWorker(noCalls).fetch(await request({auth:invite}),{...modalEnv,MODAL_TRY_ON_URL:'https://evil.test/'})).status,503);
+});
+test('Modal reserves quota then returns private preview, with no fallback',async()=>{
+  const res=await createWorker(modalMock()).fetch(await request({auth:invite}),modalEnv);
+  assert.equal(res.status,200);assert.equal(res.headers.get('Cache-Control'),'no-store');
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()),new Uint8Array([1,2,3]));
+  assert.equal((await createWorker(modalMock('ok',500)).fetch(await request({auth:invite}),modalEnv)).status,502);
+});
+test('Unauthorized, capped, and unavailable beta quota fail closed',async()=>{
+  for(const [decision,status] of [['unauthorized',401],['limit',429],['unexpected',503]])assert.equal((await createWorker(modalMock(decision)).fetch(await request({auth:invite}),modalEnv)).status,status);
+});
