@@ -29,3 +29,7 @@ References:
 - https://shopify.dev/docs/agents/get-started/authentication
 - https://shopify.dev/docs/agents/catalog/global-catalog
 - https://shopify.dev/docs/agents/catalog#usage-guidelines
+
+
+## Browser developer Discover preview
+After deploying the PR, open `/dev/discover` on the existing development Worker. Enter the existing SWAY developer token in the password field (never in a URL, chat, or repository). Select a category and optional exact retailer domain, color, size, and price, then tap Find looks. Verify actual products, variant offers, original retailer images and attributed links. Returned retailers are selectable for the current page; Next results requests the next provider page only when tapped. The preview supports pass/save/love and undo within the current page; new searches clear selections and a five-minute expiry clears pricing and metadata. No sample fallback, persistent catalog cache, or retailer-image AI processing. The shell is public but every live search still requires the private developer token. This is not a public beta or native mobile release. Do not share the developer token with testers. Native integration follows live validation and scoped tester access.
