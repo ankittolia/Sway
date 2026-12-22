@@ -1,4 +1,5 @@
 import {createCatalog,catalogConfigured,profile} from './catalog.mjs';
+import {catalogPreview} from './catalog-preview.mjs';
 // SWAY sample-only development gateway. Never log photos, tokens or upstream responses.
 const ORIGIN = 'https://fashn-ai-fashn-vton-1-5.hf.space';
 const API = ORIGIN + '/gradio_api';
@@ -89,6 +90,7 @@ async function dedicatedPreview(person,garment,category,photoType,env,fetcher){
 }
 export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher);return {async fetch(request,env){
   const path=new URL(request.url).pathname;
+  if(request.method==='GET'&&path==='/dev/discover')return catalogPreview();
   if(request.method==='GET'&&path==='/.well-known/ucp')return json(200,profile);
   if(request.method==='GET'&&path==='/v1/catalog/search')return catalog(request,env,json,matches);
   if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});

@@ -107,3 +107,27 @@ test('catalog results are fetched fresh for each query and credentials rotate sa
   assert.equal((await w.fetch(req('category=jackets'),{...config,SHOPIFY_CLIENT_SECRET:'rotated-secret'})).status,200);
   assert.equal(tokens,2);assert.equal(searches,3);
 });
+
+test('developer Discover shell has a strict CSP, requests no upstream and exposes no credentials',async()=>{
+  const w=createWorker(noCalls);
+  const page=await w.fetch(new Request('https://sway.test/dev/discover'),config);
+  assert.equal(page.status,200);
+  assert.match(page.headers.get('Content-Type'),/text\/html/);
+  assert.equal(page.headers.get('Cache-Control'),'no-store');
+  assert.equal(page.headers.get('Referrer-Policy'),'no-referrer');
+  assert.equal(page.headers.get('X-Frame-Options'),'DENY');
+  const csp=page.headers.get('Content-Security-Policy');
+  assert.match(csp,/connect-src 'self'/);assert.match(csp,/frame-ancestors 'none'/);
+  const html=await page.text();
+  const nonce=csp.match(/script-src 'nonce-([^']+)'/)[1];
+  assert.ok(html.includes('<script nonce="'+nonce+'">'));
+  assert.ok(!html.includes(config.SWAY_DEV_TOKEN));
+  assert.ok(!html.includes(config.SHOPIFY_CLIENT_SECRET));
+  assert.ok(html.includes('/v1/catalog/search?'));
+  assert.ok(html.includes('Retailer photo unavailable'));
+  assert.ok(html.includes('img.src=url'));
+  assert.ok(!html.includes('localStorage'));assert.ok(!html.includes('sessionStorage'));
+  const js=html.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
+  assert.doesNotThrow(()=>new Function(js));
+  assert.ok(js.includes('/\\s/.test(token)'));
+});
