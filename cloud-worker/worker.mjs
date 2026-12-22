@@ -45,19 +45,53 @@ async function gradio(person,garment,category,photoType,env,fetcher){
   const url=new URL(result?.[0]?.url||'',ORIGIN);
   if(url.origin!==ORIGIN||!url.pathname.startsWith('/gradio_api/file=')||url.username||url.password)throw new GatewayError(502,'Unexpected provider image URL');
   const image=await fetcher(url,{headers:auth,redirect:'error',signal});
+  return imageResponse(image);
+}
+async function imageResponse(image){
   const mime=image.headers.get('Content-Type')?.split(';')[0];
   const len=Number(image.headers.get('Content-Length')||0);
   if(!image.ok||!image.body||!['image/png','image/jpeg','image/webp'].includes(mime)||len>MAX_RESULT){await image.body?.cancel();throw new GatewayError(502,'Invalid provider image');}
   let total=0;const stream=image.body.pipeThrough(new TransformStream({transform(chunk,controller){total+=chunk.byteLength;if(total>MAX_RESULT){controller.error('Image too large');return;}controller.enqueue(chunk);}}));
   return new Response(stream,{headers:{...headers,'Content-Type':mime,'X-Sway-Preview':'appearance-only'}});
 }
+
+// Provider selection is explicit. Never silently send a photo to a different host.
+function checkedURL(value,domain){
+  try{ const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password||url.port||!url.hostname.endsWith(domain)||url.search||url.hash)return null;return url; }catch{return null;}
+}
+function configured(env){
+  if(env.SWAY_SAMPLE_ONLY!=='true')return false;
+  if((env.SWAY_PROVIDER||'huggingface')==='huggingface')return !!env.HF_TOKEN&&typeof env.SWAY_DEV_TOKEN==='string'&&env.SWAY_DEV_TOKEN.length>=32;
+  if(env.SWAY_PROVIDER==='modal')return env.SWAY_BETA_ENABLED==='true'&&!!checkedURL(env.MODAL_TRY_ON_URL,'.modal.run')&&!!env.MODAL_PROXY_KEY&&!!env.MODAL_PROXY_SECRET&&!!checkedURL(env.SUPABASE_URL,'.supabase.co')&&!!env.SUPABASE_SERVER_KEY;
+  return false;
+}
+async function reserveInvite(token,env,fetcher){
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
+  const url=new URL('/rest/v1/rpc/sway_reserve_beta_try_on',env.SUPABASE_URL);
+  const key=env.SUPABASE_SERVER_KEY;
+  const auth=key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{};
+  const res=await fetcher(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{...auth,apikey:key,'Content-Type':'application/json'},body:JSON.stringify({p_digest:hash})});
+  if(!res.ok){await res.body?.cancel();throw new GatewayError(503,'Beta access temporarily unavailable');}
+  const result=JSON.parse(await boundedText(res,1000));
+  if(result==='unauthorized')throw new GatewayError(401,'Invalid beta access code');
+  if(result==='limit')throw new GatewayError(429,'Try-on allowance reached. Please try again later.');
+  if(result!=='ok')throw new GatewayError(503,'Beta access temporarily unavailable');
+}
+async function modalPreview(person,garment,category,photoType,env,fetcher){
+  const form=new FormData();form.append('person',person,'person.jpg');form.append('garment',garment,'garment.jpg');
+  form.set('category',category);form.set('photo_type',photoType);form.set('sample_consent','true');
+  const image=await fetcher(env.MODAL_TRY_ON_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(180000),headers:{'Modal-Key':env.MODAL_PROXY_KEY,'Modal-Secret':env.MODAL_PROXY_SECRET},body:form});
+  if(!image.ok){await image.body?.cancel();throw new GatewayError(image.status===429?429:502,'Cloud GPU unavailable. Please try again later.');}
+  return imageResponse(image);
+}
 export function createWorker(fetcher=fetch){return {async fetch(request,env){
   const path=new URL(request.url).pathname;
-  if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:env.SWAY_SAMPLE_ONLY==='true'&&!!env.HF_TOKEN&&!!env.SWAY_DEV_TOKEN});
+  if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),provider:env.SWAY_PROVIDER||'huggingface'});
   if(path!=='/v1/try-on'||request.method!=='POST')return json(404,{error:'Not found'});
-  if(env.SWAY_SAMPLE_ONLY!=='true'||!env.HF_TOKEN||!(typeof env.SWAY_DEV_TOKEN==='string'&&env.SWAY_DEV_TOKEN.length>=32))return json(503,{error:'Sample-only try-on is not configured'});
+  if(!configured(env))return json(503,{error:'Sample-only try-on is not configured'});
   const auth=request.headers.get('authorization')||'';
-  if(auth.length>512||!await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN))return json(401,{error:'Unauthorized'});
+  const useModal=env.SWAY_PROVIDER==='modal';
+  if(auth.length>512|| (useModal ? !/^Bearer [a-f0-9]{64}$/.test(auth) : !await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN)))return json(401,{error:'Unauthorized'});
   const len=Number(request.headers.get('content-length'));
   if(!Number.isInteger(len)||len<=0||len>MAX_BODY)return json(413,{error:'Request too large or missing length'});
   if(!request.headers.get('content-type')?.startsWith('multipart/form-data;'))return json(415,{error:'Expected multipart images'});
@@ -71,6 +105,7 @@ export function createWorker(fetcher=fetch){return {async fetch(request,env){
     if(form.get('sample_consent')!=='true')return json(400,{error:'Sample-image consent required'});
     if(!['tops','bottoms','one-pieces'].includes(category)||!['flat-lay','model'].includes(type))return json(400,{error:'Select a garment category and photo type'});
     if(!await validPhoto(person)||!await validPhoto(garment))return json(400,{error:'Use JPEG photos up to 2 MB each'});
+    if(useModal){await reserveInvite(auth.slice(7),env,fetcher);return await modalPreview(person,garment,category,type,env,fetcher);}
     return await gradio(person,garment,category,type,env,fetcher);
   }catch(e){return json(e instanceof GatewayError?e.status:502,{error:e instanceof GatewayError?e.message:'Try-on unavailable. Please try later.'});}
 }};}
