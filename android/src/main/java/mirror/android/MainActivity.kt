@@ -231,11 +231,11 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Text("3 · Try on",fontWeight=FontWeight.Bold)
-                            Text("Cloud demo · use only non-sensitive sample images. The public AI provider may retain uploads.")
-                            OutlinedTextField(devToken,{devToken=it},label={Text("Development access code")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!generating)
+                            Text("Private beta · use only non-sensitive sample images. Photos go to the configured cloud provider (Modal or Hugging Face).")
+                            OutlinedTextField(devToken,{devToken=it},label={Text("Beta access code")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!generating)
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!generating)
-                                Text("These are non-sensitive sample photos I have permission to use. I agree to send them to the public Hugging Face demo.")
+                                Text("These are non-sensitive sample photos I have permission to use. I agree to send them to the configured cloud AI provider for this preview.")
                             }
                             Button(enabled=preview!=null&&garmentPreview!=null&&consent&&devToken.length>=32&&!generating,onClick={
                                 val person=preview ?: return@Button
