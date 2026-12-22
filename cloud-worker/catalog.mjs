@@ -12,6 +12,8 @@ export const profile={ucp:{version:VERSION,services:{'dev.ucp.shopping':[{versio
   'dev.shopify.catalog.global':[{version:VERSION,spec:'https://shopify.dev/docs/agents/catalog/global-catalog',schema:'https://shopify.dev/ucp/schemas/'+VERSION+'/shopify_catalog_global.json',extends:[search,lookup]}]
 },payment_handlers:{}}};
 export const catalogConfigured=env=>env.SWAY_CATALOG_ENABLED==='true'&&!!env.SHOPIFY_CLIENT_ID&&!!env.SHOPIFY_CLIENT_SECRET&&typeof env.SWAY_DEV_TOKEN==='string'&&env.SWAY_DEV_TOKEN.length>=32;
+// Guest browsing is read-only; never reuse the developer/GPU authorization.
+export const guestCatalogConfigured=env=>catalogConfigured(env)&&env.SWAY_PUBLIC_CATALOG_ENABLED==='true'&&typeof env.CATALOG_CLIENT_LIMIT?.limit==='function'&&typeof env.CATALOG_EDGE_LIMIT?.limit==='function';
 class CatalogError extends Error{constructor(status,message){super(message);this.status=status;}}
 const fail=(status,message)=>{throw new CatalogError(status,message);};
 const categories={all:'clothing and fashion accessories',jackets:'jackets',shirts:'shirts','t-shirts':'t-shirts',pants:'pants',hats:'hats',sunglasses:'sunglasses',shoes:'shoes',dresses:'dresses'};
@@ -86,13 +88,23 @@ export function createCatalog(fetcher){
     pending=entry;try{return await entry.promise;}finally{if(pending===entry)pending=null;}
   }
   return async (request,env,json,matches)=>{
-    if(!catalogConfigured(env))return json(503,{error:'Developer catalog is disabled'});
+    const guest=new URL(request.url).pathname==='/v1/discover';
+    if(guest ? !guestCatalogConfigured(env) : !catalogConfigured(env))return json(503,{error:'Catalog unavailable. Try again later.'});
     const auth=request.headers.get('authorization')||'';
-    if(auth.length>512||!await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN))return json(401,{error:'Unauthorized'});
+    if(!guest&&(auth.length>512||!await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN)))return json(401,{error:'Unauthorized'});
     let admitted=false;
     try{
       const url=new URL(request.url);if(url.search.length>4096)fail(400,'Query too long');
       const catalog=parse(url);
+      if(guest){
+        // Trust the Cloudflare-injected connecting IP, not an app-controlled identifier or X-Forwarded-For.
+        const ip=request.headers.get('CF-Connecting-IP');
+        if(!ip||ip.length>64)fail(503,'Catalog temporarily unavailable.');
+        const client=await env.CATALOG_CLIENT_LIMIT.limit({key:ip});
+        if(!client.success)fail(429,'Too many searches. Try again shortly.');
+        const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'guest-catalog'});
+        if(!edge.success)fail(429,'Catalog busy. Try again shortly.');
+      }
       // Best-effort isolate admission only. Production requires distributed per-tester quotas.
       if(active||Date.now()-lastSearch<500)fail(429,'Catalog busy. Try again shortly.');
       active=true;admitted=true;lastSearch=Date.now();
@@ -101,9 +113,16 @@ export function createCatalog(fetcher){
       if(res.status===401)cached=null;
       const data=await responseJson(res,2_000_000);
       if(data.jsonrpc!=='2.0'||data.id!==1||data.error||data.result?.isError)fail(502,'Catalog provider rejected search');
-      return json(200,normalize(data.result?.structuredContent,env));
+      const result=normalize(data.result?.structuredContent,env);
+      if(guest){
+        // Guest listings cannot grant GPU access, even for an approved operator fixture.
+        for(const p of result.products)for(const o of p.offers)delete o.try_on_id;
+        result.try_on_allowed=false;
+      }
+      return json(200,result);
     }catch(e){return json(e instanceof CatalogError?e.status:502,{error:e instanceof CatalogError?e.message:'Catalog unavailable. Try again.'});}
     finally{if(admitted)active=false;}
   };
 }
+
 

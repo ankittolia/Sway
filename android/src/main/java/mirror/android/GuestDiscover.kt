@@ -1,0 +1,187 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package mirror.android
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.NumberFormat
+import java.util.Currency
+
+private const val guestOrigin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
+private val guestCategories = listOf("all","jackets","shirts","t-shirts","pants","hats","sunglasses","shoes","dresses")
+
+private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?)
+private data class GuestPage(val looks:List<GuestLook>, val cursor:String?)
+private fun guestSafeHttps(value:String):URL? = runCatching { URL(value).takeIf { it.protocol=="https" && it.userInfo==null && it.port==-1 && it.host.isNotBlank() && value.length<=4096 } }.getOrNull()
+private fun guestQuery(params:Map<String,String>)=params.filterValues { it.isNotBlank() }.entries.joinToString("&"){(k,v)->URLEncoder.encode(k,"UTF-8")+"="+URLEncoder.encode(v,"UTF-8")}
+private fun guestRequestBytes(url:URL,limit:Int,expectImage:Boolean=false):ByteArray {
+    val conn=url.openConnection() as HttpURLConnection
+    try {
+        conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=25000
+        conn.useCaches=false;conn.setRequestProperty("Cache-Control","no-store")
+        when(conn.responseCode){
+            200->Unit
+            401->error("Catalog unavailable. Try again.")
+            403->error("Catalog unavailable. Try again.")
+            429->error("Service busy. Try again shortly.")
+            503->error("Live catalog is temporarily unavailable.")
+            else->error("Unable to complete request.")
+        }
+        if(expectImage)check(conn.contentType?.substringBefore(';') in listOf("image/jpeg","image/png","image/webp")){"Unexpected image format."}
+        check(conn.contentLengthLong<=limit){"Response too large."}
+        return conn.inputStream.use{input->val out=ByteArrayOutputStream();val buffer=ByteArray(8192);while(true){val n=input.read(buffer);if(n<0)break;check(out.size()+n<=limit){"Response too large."};out.write(buffer,0,n)};out.toByteArray()}
+    }finally{conn.disconnect()}
+}
+private fun guestBitmap(bytes:ByteArray):ImageBitmap {
+    val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+    BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+    check(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192){"Invalid image dimensions."}
+    val opts=BitmapFactory.Options().apply{inSampleSize=1;while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>1600)inSampleSize*=2}
+    return requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)).asImageBitmap()
+}
+private suspend fun loadGuestPage(params:Map<String,String>):GuestPage=withContext(Dispatchers.IO){
+    val root=JSONObject(guestRequestBytes(URL("$guestOrigin/v1/discover?"+guestQuery(params)),2_000_000).toString(Charsets.UTF_8))
+    check(root.optString("source")=="shopify"){"Unexpected catalog source."}
+    val products=root.getJSONArray("products");val looks=mutableListOf<GuestLook>()
+    for(i in 0 until minOf(products.length(),20)){
+        val p=products.getJSONObject(i);val offers=p.getJSONArray("offers")
+        for(j in 0 until minOf(offers.length(),50)){
+            val o=offers.getJSONObject(j);val seller=o.getJSONObject("seller");val price=o.getJSONObject("price")
+            val link=o.optString("url");if(guestSafeHttps(link)==null)continue
+            val amount=price.getLong("amount");val currency=price.getString("currency")
+            val label=NumberFormat.getCurrencyInstance().apply{this.currency=Currency.getInstance(currency)}.format(amount/100.0)
+            val opts=o.optJSONArray("options");val options=(0 until (opts?.length()?:0)).map{n->opts!!.getJSONObject(n).let{it.getString("name")+": "+it.getString("label")}}.joinToString(" · ")
+            val image=o.optString("image_url").takeUnless{it.isBlank()||it=="null"}?:p.optString("image_url").takeUnless{it.isBlank()||it=="null"}
+            looks+=GuestLook(p.getString("id")+":"+seller.getString("domain")+":"+o.getString("id"),p.getString("title"),seller.getString("name"),seller.getString("domain"),label,options,link,image)
+        }
+    }
+    GuestPage(looks.distinctBy{it.id},root.optString("next_cursor").takeUnless{it.isBlank()||it=="null"})
+}
+private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispatchers.IO){
+    val url=value?.let(::guestSafeHttps) ?: return@withContext null
+    // Only the known public Shopify CDN, no credentials, redirect, or arbitrary hosts.
+    if(url.host!="cdn.shopify.com")return@withContext null
+    guestBitmap(guestRequestBytes(url,8_000_000,expectImage=true))
+}
+@Composable internal fun GuestDiscover(onSamples:()->Unit){
+    val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
+    var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
+    var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
+    var filters by remember{mutableStateOf(false)};var showSaved by remember{mutableStateOf(false)}
+    var page by remember{mutableStateOf<GuestPage?>(null)};var applied by remember{mutableStateOf<Map<String,String>>(emptyMap())}
+    var index by remember{mutableIntStateOf(0)};var busy by remember{mutableStateOf(false)};var status by remember{mutableStateOf("")}
+    var job by remember{mutableStateOf<Job?>(null)};var generation by remember{mutableIntStateOf(0)}
+    val retailers=remember{mutableStateMapOf<String,String>()};val saved=remember{mutableStateMapOf<String,GuestLook>()}
+    val photos=remember{mutableStateMapOf<String,ImageBitmap>()};val unavailable=remember{mutableStateMapOf<String,Boolean>()}
+    fun load(next:Boolean=false){
+        if(busy)return
+        val dollars=budget.trim().toIntOrNull()
+        if(!next&&budget.isNotBlank()&&(dollars==null||dollars !in 1..99999)){status="Enter a valid whole-dollar budget.";return}
+        val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to q.trim(),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
+        if(!next){page=null;index=0;photos.clear();unavailable.clear()}
+        job?.cancel();val id=++generation;busy=true;status=""
+        job=scope.launch{
+            try{
+                val loaded=loadGuestPage(params)
+                if(generation!=id)return@launch
+                loaded.looks.forEach{if(retailers.size<80||it.domain in retailers)retailers[it.domain]=it.seller}
+                val previous=page
+                val combined=if(next&&previous!=null)(previous.looks+loaded.looks).distinctBy{it.id}else loaded.looks
+                // Bound the session deck; keep a small undo window when paging.
+                val drop=(combined.size-120).coerceAtLeast(0).coerceAtMost(index)
+                page=GuestPage(combined.drop(drop),loaded.cursor.takeUnless{next&&it==previous?.cursor})
+                index=(index-drop).coerceAtLeast(0)
+                applied=params-"cursor"
+                if(loaded.looks.isEmpty())status="No more matching products."
+                else if(index>=combined.size-drop)status="No new products. Try another category."
+            }catch(e:CancellationException){throw e}catch(e:Exception){if(generation==id)status=(e as? IllegalStateException)?.message?:"Couldn't load products. Try again."}
+            finally{if(generation==id)busy=false}
+        }
+    }
+    LaunchedEffect(Unit){
+        load()
+        while(true){delay(300_000);job?.cancel();generation++;busy=false;saved.clear();retailers.clear();page=null;index=0;photos.clear();unavailable.clear();showSaved=false;load()}
+    }
+    val current=page?.looks?.getOrNull(index)
+    // Only prefetch the current and next two photos; no disk cache or credentials.
+    LaunchedEffect(page,index){
+        val urls=page?.looks?.drop(index)?.take(3)?.mapNotNull{it.image}?.distinct().orEmpty()
+        photos.keys.toList().filter{it !in urls}.forEach{photos.remove(it)}
+        unavailable.keys.toList().filter{it !in urls}.forEach{unavailable.remove(it)}
+        for(url in urls)if(url !in photos && url !in unavailable){try{val photo=guestImageFor(url);if(photo!=null)photos[url]=photo else unavailable[url]=true}catch(e:CancellationException){throw e}catch(_:Exception){unavailable[url]=true}}
+    }
+    fun vote(keep:Boolean){val item=current?:return;if(keep&&(saved.size<100||item.id in saved))saved[item.id]=item;index++;haptic.performHapticFeedback(HapticFeedbackType.LongPress);if(index>= (page?.looks?.size?:0)&&page?.cursor!=null)load(true)}
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){Text("Discover",fontFamily=FontFamily.Serif,fontSize=28.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "Saved this session · ${saved.size}")}}
+        if(showSaved){
+            if(saved.isEmpty())Text("Save a look to revisit it here.")
+            saved.values.forEach{item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
+        }else{
+            TextField(q,{q=it.take(120)},placeholder={Text("Find your next look")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={load()}))
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilledTonalButton(onClick={load()},enabled=!busy){Text("Search")};OutlinedButton(enabled=!busy,onClick={filters=true}){Text("Filters")}}
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){guestCategories.forEach{c->FilterChip(selected=category==c,enabled=!busy,onClick={category=c;load()},label={Text(c.replaceFirstChar{it.uppercase()})})}}
+            if(retailers.isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                FilterChip(selected=shop.isEmpty(),enabled=!busy,onClick={shop="";load()},label={Text("All retailers")})
+                retailers.entries.sortedBy{it.value}.forEach{(domain,name)->FilterChip(selected=shop==domain,enabled=!busy,onClick={shop=domain;load()},label={Text(name)})}
+            }
+            if(filters)ModalBottomSheet(onDismissRequest={filters=false}){
+                Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    Text("Refine your looks",style=MaterialTheme.typography.headlineSmall)
+                    OutlinedTextField(size,{size=it.take(40)},label={Text("Size")},singleLine=true)
+                    OutlinedTextField(color,{color=it.take(40)},label={Text("Color")},singleLine=true)
+                    OutlinedTextField(budget,{budget=it.take(5)},label={Text("Maximum USD")},singleLine=true)
+                    Button(onClick={filters=false;load()},modifier=Modifier.fillMaxWidth()){Text("Show looks")}
+                }
+            }
+            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(current!=null){
+                var x by remember(current.id){mutableFloatStateOf(0f)};var y by remember(current.id){mutableFloatStateOf(0f)}
+                val slide by animateFloatAsState(x,spring(),label="guestSlide");val lift by animateFloatAsState(y,spring(),label="guestLift")
+                Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Box(Modifier.fillMaxWidth().aspectRatio(4f/5f).graphicsLayer{translationX=slide;translationY=lift;rotationZ=slide/40f}.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant).pointerInput(current.id,busy){detectDragGestures(onDragCancel={x=0f;y=0f},onDragEnd={if(!busy){if(y< -100&&kotlin.math.abs(y)>kotlin.math.abs(x))vote(true)else if(x>90)vote(true)else if(x< -90)vote(false)};x=0f;y=0f}){change,delta->change.consume();x+=delta.x;y+=delta.y}},contentAlignment=Alignment.Center){
+                            val photo=current.image?.let{photos[it]};if(photo!=null)Image(photo,current.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)else Text(if(current.image==null || unavailable[current.image]==true) "Retailer photo unavailable" else "Loading photo…")
+                        }
+                        Text(current.title,fontFamily=FontFamily.Serif,fontSize=25.sp);Text(current.seller+" · "+current.price)
+                        if(current.options.isNotBlank())Text(current.options,fontSize=12.sp)
+                        Button(onClick={runCatching{uri.openUri(current.link)}},modifier=Modifier.fillMaxWidth()){Text("Shop at retailer")}
+                    }
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){TextButton(enabled=!busy&&index>0,onClick={index--;page?.looks?.getOrNull(index)?.let{saved.remove(it.id)}}){Text("Undo")};OutlinedButton(enabled=!busy,onClick={vote(false)}){Text("Pass")};Button(enabled=!busy,onClick={vote(true)}){Text("Save")};}
+            }else if(!busy){Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text("Try again")};if(index>0)TextButton(onClick={index--;page?.looks?.getOrNull(index)?.let{saved.remove(it.id)}}){Text("Undo last choice")}}
+            if(status.isNotBlank()&&current!=null)Text(status)
+            if(!busy&&page?.cursor!=null)TextButton(onClick={load(true)}){Text("More looks")}
+            Text("Live retailer listings · verify price and availability at checkout.",fontSize=11.sp)
+            TextButton(onClick=onSamples){Text("Explore sample collection")}
+        }
+    }
+}

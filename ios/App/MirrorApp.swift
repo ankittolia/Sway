@@ -22,6 +22,7 @@ struct SwayView: View {
     @State private var photoError = false
     @State private var filters = false
     @State private var retailerPresented = false
+    @State private var showSamples = false
     @State private var offset = CGSize.zero
     @Namespace private var indicator
     private let feeds = ["For You","Trending","New","Deals"]
@@ -90,7 +91,8 @@ struct SwayView: View {
     @ViewBuilder private func tabContent(_ name:String) -> some View {
         Group {
                 switch name {
-                case "Discover": discovery
+                case "Discover":
+                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true}) }
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
@@ -143,8 +145,9 @@ struct SwayView: View {
     }
     private var discovery: some View {
         VStack(alignment:.leading,spacing:10) {
+            Button("Back to live discovery"){showSamples=false}
             #if DEBUG
-            Button { retailerPresented=true } label: { HStack { Text("Shop real retailers"); Spacer(); Image(systemName:"arrow.right") }.padding(.vertical,6) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+            Button { retailerPresented=true } label: { HStack { Text("Developer try-on tools"); Spacer(); Image(systemName:"arrow.right") }.padding(.vertical,6) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
             #endif
             HStack(spacing:12) {
                 ForEach(feeds,id:\.self) { name in
@@ -271,4 +274,5 @@ private struct GarmentArt: View {
         }.background(LinearGradient(colors:[Color(red:0.89,green:0.87,blue:0.82),Color(red:0.61,green:0.61,blue:0.55)],startPoint:.top,endPoint:.bottom)).accessibilityLabel("Illustrated garment")
     }
 }
+
 

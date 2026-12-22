@@ -6,13 +6,33 @@
     "SWAY_SAMPLE_ONLY": "false",
     "HF_API_NAME": "try_on",
     "SWAY_PROVIDER": "huggingface",
-    "SWAY_BETA_ENABLED": "false"
+    "SWAY_BETA_ENABLED": "false",
+    "SWAY_PUBLIC_CATALOG_ENABLED": "true"
   },
   "previews": {
     "vars": {
       "SWAY_SAMPLE_ONLY": "false",
       "SWAY_BETA_ENABLED": "false",
-      "SWAY_CATALOG_ENABLED": "false"
+      "SWAY_CATALOG_ENABLED": "false",
+      "SWAY_PUBLIC_CATALOG_ENABLED": "false"
     }
-  }
+  },
+  "ratelimits": [
+    {
+      "name": "CATALOG_CLIENT_LIMIT",
+      "namespace_id": "917301",
+      "simple": {
+        "limit": 20,
+        "period": 60
+      }
+    },
+    {
+      "name": "CATALOG_EDGE_LIMIT",
+      "namespace_id": "917302",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ]
 }
