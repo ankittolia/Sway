@@ -23,6 +23,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,12 +43,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import mirror.Session
 import mirror.Vote
 import mirror.Product
+import mirror.TryOnQueue
+import mirror.TryOnResult
 
 private val ink = Color(0xFF111311)
 private val lime = Color(0xFFDCE7C5)
@@ -80,37 +84,73 @@ class MainActivity : ComponentActivity() {
     var garmentUri by remember { mutableStateOf<Uri?>(null) }
     var garmentPreview by remember { mutableStateOf<ImageBitmap?>(null) }
     var garmentError by remember { mutableStateOf(false) }
-    var resultImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    val queue = remember { TryOnQueue<ImageBitmap>() }
+    var queueRevision by remember { mutableIntStateOf(0) }
+    var selectedResult by remember { mutableStateOf<TryOnResult<ImageBitmap>?>(null) }
+    var completedNotice by remember { mutableStateOf(false) }
     var generationError by remember { mutableStateOf<String?>(null) }
-    var generating by remember { mutableStateOf(false) }
+    fun clearResults() {
+        queue.clear(); queueRevision++; selectedResult=null; completedNotice=false; generationError=null
+    }
+    val pendingJobs = remember(queueRevision) { queue.pending }
+    val activeJob = remember(queueRevision) { queue.active }
+    val history = remember(queueRevision) { queue.history }
+
     var consent by remember { mutableStateOf(false) }
     var devToken by remember { mutableStateOf("") }
     var tryCategory by remember { mutableStateOf("tops") }
     var photoType by remember { mutableStateOf("flat-lay") }
     var comparison by remember { mutableStateOf("After") }
-    val scope=rememberCoroutineScope()
-    val garmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){if(it!=null)garmentUri=it}
+    // Activity-composition lifetime only: navigation stays interactive; no claim of OS background execution.
+    LaunchedEffect(Unit) {
+        snapshotFlow { queueRevision }.collect {
+            while (true) {
+                val job = queue.startNext() ?: break
+                queueRevision++
+                val token = devToken
+                var image: ImageBitmap? = null
+                try {
+                    image = generateTryOn(job.person, job.garment, token, job.category, job.photoType)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    if (!queue.isDiscarded(job.id)) generationError = e.message ?: "Could not create a preview."
+                } catch (e: Exception) {
+                    if (!queue.isDiscarded(job.id)) generationError = "Cloud preview unavailable. Check your connection and try again later."
+                } finally {
+                    val rendered = queue.finish(job.id, image)
+                    if (rendered != null) {
+                        selectedResult = rendered
+                        comparison = "After"
+                        completedNotice = true
+                    }
+                    queueRevision++
+                }
+            }
+        }
+    }
+    val garmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){if(it!=null && it!=garmentUri){garmentPreview=null;selectedResult=null;consent=false;garmentUri=it}}
     LaunchedEffect(garmentUri){
-        garmentPreview=null;garmentError=false;resultImage=null;consent=false
+        garmentPreview=null;garmentError=false;selectedResult=null;consent=false
         val uri=garmentUri ?: return@LaunchedEffect
         val decoded=withContext(Dispatchers.IO){
             runCatching{
                 if(Build.VERSION.SDK_INT>=28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,uri)){decoder,info,_->
-                    decoder.setTargetSampleSize((maxOf(info.size.width,info.size.height)/1000).coerceAtLeast(1))
+                    decoder.setTargetSampleSize(((maxOf(info.size.width,info.size.height)-1)/1200+1).coerceAtLeast(1))
                     decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
                 }.asImageBitmap() else null
             }.getOrNull()
         }
         garmentPreview=decoded;garmentError=decoded==null
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) photo = it }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null && it != photo) { clearResults(); preview=null; consent=false; photo = it } }
     LaunchedEffect(photo) {
-        preview = null; photoError = false; resultImage=null; consent=false
+        preview = null; photoError = false; clearResults(); consent=false
         val uri = photo ?: return@LaunchedEffect
         val image = withContext(Dispatchers.IO) {
             runCatching {
                 if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                    decoder.setTargetSampleSize((maxOf(info.size.width, info.size.height) / 1000).coerceAtLeast(1))
+                    decoder.setTargetSampleSize(((maxOf(info.size.width, info.size.height)-1)/1200+1).coerceAtLeast(1))
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }.asImageBitmap() else null
             }.getOrNull()
@@ -133,7 +173,7 @@ class MainActivity : ComponentActivity() {
                     destinations.forEachIndexed { i,name ->
                         val chosen=destination==name
                         val fill by androidx.compose.animation.animateColorAsState(if(chosen) accent else Color.Transparent,label="nav")
-                        Column(Modifier.weight(1f).heightIn(min=48.dp).clip(RoundedCornerShape(18.dp)).background(fill).clickable(enabled=!generating,role=Role.Tab){destination=name}.semantics{selected=chosen}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Column(Modifier.weight(1f).heightIn(min=48.dp).clip(RoundedCornerShape(18.dp)).background(fill).clickable(role=Role.Tab){destination=name}.semantics{selected=chosen}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
                             SwayIcon(listOf("discover","spark","mirror","heart","person")[i],if(chosen) onAccent else fg,Modifier.size(22.dp))
                             Text(name,fontSize=10.sp,color=if(chosen) onAccent else fg,maxLines=1)
                         }
@@ -146,7 +186,20 @@ class MainActivity : ComponentActivity() {
                     Text("sway.",fontSize=38.sp,fontWeight=FontWeight.Bold,color=fg)
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick={light=!light;prefs.edit().putBoolean("light",light).apply()}) { SwayIcon(if(light) "moon" else "sun",accent,Modifier.size(24.dp),if(light) "Dark theme" else "Light theme") }
-                    TextButton(enabled=!generating,onClick={destination="Closet"}) { SwayIcon("heart",accent,Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text(saved.size.toString()) }
+                    TextButton(onClick={destination="Closet"}) { SwayIcon("heart",accent,Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text(saved.size.toString()) }
+                }
+                if (activeJob != null || pendingJobs.isNotEmpty() || completedNotice || generationError != null) {
+                    Surface(shape=RoundedCornerShape(14.dp), color=panel, modifier=Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text(when {
+                                activeJob != null || pendingJobs.isNotEmpty() -> "Creating looks · ${pendingJobs.size} waiting"
+                                generationError != null -> "A preview needs attention"
+                                else -> "Your new look is ready"
+                            },Modifier.weight(1f),fontSize=13.sp)
+                            TextButton(onClick={destination="Mirror";completedNotice=false}){Text("View")}
+                            if(generationError!=null) TextButton(onClick={generationError=null}){Text("Dismiss")}
+                        }
+                    }
                 }
                 when(destination) {
                     "Discover" -> {
@@ -208,69 +261,88 @@ class MainActivity : ComponentActivity() {
                         tryProduct?.let { p ->
                             Text("Selected look · upload its product photo below",fontWeight=FontWeight.Bold)
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){GarmentArt(p,Modifier.size(88.dp).clip(RoundedCornerShape(16.dp)));Text(p.title,fontSize=20.sp)}
-                            TextButton(enabled=!generating,onClick={tryProduct=null;destination="Discover"}){Text("Change look")}
+                            TextButton(onClick={tryProduct=null;destination="Discover"}){Text("Change look")}
                         }
                         Text("1 · Choose a sample person photo",fontWeight=FontWeight.Bold)
                         preview?.let { Image(it,"Your body photo",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit) }
-                        Button(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))},enabled=!generating){Text(if(preview==null) "Choose body photo" else "Replace body photo")}
+                        Button(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text(if(preview==null) "Choose body photo" else "Replace body photo")}
                         if(photoError) Text("Unable to load photo.")
                         Text("2 · Choose the garment",fontWeight=FontWeight.Bold)
                         garmentPreview?.let{Image(it,"Garment reference",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)}
-                        Button(onClick={garmentPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))},enabled=!generating){Text("Choose garment photo")}
+                        Button(onClick={garmentPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text("Choose garment photo")}
                         if(garmentError) Text("Unable to load garment photo.")
                         if(tryOnEnabled){
                             Text("Garment type",fontWeight=FontWeight.Medium)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 listOf("tops" to "Top","bottoms" to "Pants","one-pieces" to "Dress").forEach { (value,label) ->
-                                    FilterChip(selected=tryCategory==value,onClick={tryCategory=value;resultImage=null;consent=false},label={Text(label)},enabled=!generating)
+                                    FilterChip(selected=tryCategory==value,onClick={tryCategory=value;selectedResult=null;consent=false},label={Text(label)})
                                 }
                             }
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 listOf("flat-lay" to "Product photo","model" to "On a model").forEach { (value,label) ->
-                                    FilterChip(selected=photoType==value,onClick={photoType=value;resultImage=null;consent=false},label={Text(label)},enabled=!generating)
+                                    FilterChip(selected=photoType==value,onClick={photoType=value;selectedResult=null;consent=false},label={Text(label)})
                                 }
                             }
                             Text("3 · Try on",fontWeight=FontWeight.Bold)
                             Text("Private beta · use only non-sensitive sample images. Photos go to the configured Hugging Face service.")
-                            OutlinedTextField(devToken,{devToken=it},label={Text("Beta access code")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!generating)
+                            OutlinedTextField(devToken,{if(devToken!=it){clearResults();generationError=null;consent=false;devToken=it}},label={Text("Beta access code")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
                             Row(verticalAlignment=Alignment.CenterVertically){
-                                Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!generating)
+                                Checkbox(checked=consent,onCheckedChange={consent=it})
                                 Text("These are non-sensitive sample photos I have permission to use. I agree to send them to the configured cloud AI provider for this preview.")
                             }
-                            Button(enabled=preview!=null&&garmentPreview!=null&&consent&&devToken.length>=32&&!generating,onClick={
+                            Button(enabled=preview!=null&&garmentPreview!=null&&consent&&devToken.length in 32..256&&devToken.none{it.isWhitespace()},onClick={
                                 val person=preview ?: return@Button
                                 val garment=garmentPreview ?: return@Button
-                                val token=devToken
-                                generating=true;generationError=null;resultImage=null;comparison="After"
-                                scope.launch{
-                                    try{resultImage=generateTryOn(person,garment,token,tryCategory,photoType)}
-                                    catch(e:CancellationException){throw e}
-                                    catch(e:IllegalStateException){generationError=e.message ?: "Could not create a preview."}
-                                    catch(e:Exception){generationError="Cloud preview unavailable. Check your connection and try again later."}
-                                    finally{generating=false;consent=false}
+                                val job=queue.newRequest(person,garment,tryCategory,photoType)
+                                generationError=null
+                                val cached=queue.cached(job)
+                                when {
+                                    cached != null -> { selectedResult=cached;comparison="After" }
+                                    queue.contains(job) -> generationError="This exact look is already in your queue."
+                                    queue.enqueue(job) -> { queueRevision++;selectedResult=null }
+                                    else -> generationError="Three looks are already in progress. Wait for one to finish."
                                 }
-                            },modifier=Modifier.fillMaxWidth()){Text(if(generating) "Creating preview…" else "Try on")}
-                            if(generating){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Waiting for the cloud GPU. Free capacity can take a few minutes.")}
+                                consent=false
+                            },modifier=Modifier.fillMaxWidth()){Text("Try on")}
+                            if(activeJob!=null || pendingJobs.isNotEmpty()){
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text("Keep browsing while your looks generate. Keep SWAY open.")
+                                pendingJobs.forEachIndexed { index, job ->
+                                    Row(verticalAlignment=Alignment.CenterVertically){
+                                        Text("Waiting ${index+1} · ${job.category}",Modifier.weight(1f))
+                                        TextButton(onClick={queue.removePending(job.id);queueRevision++}){Text("Remove")}
+                                    }
+                                }
+                            }
                             generationError?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-                            resultImage?.let{image->
+                            selectedResult?.let{result ->
                                 Text("AI appearance preview",fontWeight=FontWeight.Bold)
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    Image(result.request.garment,"Garment used for this preview",Modifier.size(56.dp),contentScale=ContentScale.Fit)
+                                    Text("Garment used for this preview",fontSize=12.sp)
+                                }
                                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                     listOf("Before","After","Compare").forEach { mode ->
                                         FilterChip(selected=comparison==mode,onClick={comparison=mode},label={Text(mode)})
                                     }
                                 }
-                                if(comparison=="Compare"){
-                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                        preview?.let{before->Column(Modifier.weight(1f)){Text("Before");Image(before,"Original body photo",Modifier.fillMaxWidth().height(260.dp),contentScale=ContentScale.Fit)}}
-                                        Column(Modifier.weight(1f)){Text("After");Image(image,"AI generated outfit",Modifier.fillMaxWidth().height(260.dp),contentScale=ContentScale.Fit)}
-                                    }
-                                } else {
-                                    val shown=if(comparison=="Before") preview else image
-                                    shown?.let { Image(it,comparison,Modifier.fillMaxWidth().height(360.dp),contentScale=ContentScale.Fit) }
-                                }
+                                if(comparison=="Compare") TryOnComparison(result)
+                                else Image(if(comparison=="Before") result.request.person else result.image,comparison,Modifier.fillMaxWidth().height(360.dp),contentScale=ContentScale.Fit)
                                 Text("AI appearance preview, not measured fit. Check your skin tone, face and garment details against the original.")
                             }
-                            TextButton(enabled=!generating,onClick={photo=null;preview=null;garmentUri=null;garmentPreview=null;resultImage=null;consent=false;generationError=null;devToken=""}){Text("Clear images and token")}
+                            if(history.isNotEmpty()){
+                                Text("Recent looks · this session",fontWeight=FontWeight.Bold)
+                                history.forEach { item ->
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Image(item.image,"Generated look",Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Fit)
+                                        Text(item.request.category.replaceFirstChar{it.uppercase()},Modifier.weight(1f))
+                                        TextButton(onClick={selectedResult=item;comparison="After"}){Text("View")}
+                                        TextButton(onClick={queue.removeResult(item.request.id);if(selectedResult?.request?.id==item.request.id)selectedResult=null;queueRevision++}){Text("Delete")}
+                                    }
+                                }
+                            }
+                            TextButton(onClick={clearResults();photo=null;preview=null;garmentUri=null;garmentPreview=null;consent=false;generationError=null;devToken=""}){Text("Clear images, results and token")}
+                            if(activeJob!=null) Text("Clearing discards local results and cancels waiting looks. An already sent request may still finish and count toward your allowance.",fontSize=12.sp)
                         }else Text("AI generation is available only in the development build.")
                         listOf("Live AR","360° precision fitting").forEach { mode ->
                             Surface(shape=RoundedCornerShape(20.dp),color=panel,modifier=Modifier.fillMaxWidth()) {
@@ -280,6 +352,7 @@ class MainActivity : ComponentActivity() {
                     }
                     "Closet" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Your collection",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        if(history.isNotEmpty()) TextButton(onClick={destination="Mirror";selectedResult=history.first();comparison="After"}){Text("View ${history.size} recent try-ons")}
                         if(saved.isEmpty()) Text("Save a look to start your collection.")
                         saved.forEach { p -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                             GarmentArt(p,Modifier.size(84.dp).clip(RoundedCornerShape(14.dp)))
@@ -293,11 +366,11 @@ class MainActivity : ComponentActivity() {
                         preview?.let{Image(it,"Selected body photo",Modifier.fillMaxWidth().height(220.dp),contentScale=ContentScale.Fit)}
                         if(photoError) Text("Unable to load photo on this device.")
                         Button(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text("Choose body photo")}
-                        TextButton(onClick={photo=null;preview=null}){Text("Remove photo")}
+                        TextButton(onClick={clearResults();consent=false;photo=null;preview=null}){Text("Remove photo")}
                         Text("02 / Shopping preferences",fontWeight=FontWeight.Bold)
                         Text("Budget USD "+budget.toInt())
                         TextButton(onClick={filters=true}){Text("Edit filters")}
-                        TextButton(onClick={session.reset();category=session.category;budget=session.budgetCents/100f;query="";photo=null;preview=null;refresh()}){Text("Reset preferences and photo")}
+                        TextButton(onClick={session.reset();category=session.category;budget=session.budgetCents/100f;query="";clearResults();consent=false;photo=null;preview=null;refresh()}){Text("Reset preferences and photo")}
                         Text("Body measurements and appearance analysis are not connected yet.")
                     }
                 }
@@ -313,6 +386,19 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+@Composable private fun TryOnComparison(result: TryOnResult<ImageBitmap>) {
+    var reveal by remember(result.request.id) { mutableFloatStateOf(.5f) }
+    val panelColor=MaterialTheme.colorScheme.surface
+    Box(Modifier.fillMaxWidth().height(360.dp).background(panelColor)){
+        Image(result.image,"After: AI generated outfit",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+        Image(result.request.person,"Before: original sample",Modifier.fillMaxSize().drawWithContent {
+            clipRect(right=size.width*reveal){drawRect(panelColor);this@drawWithContent.drawContent()}
+        },contentScale=ContentScale.Fit)
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("After");Text("Before")}
+    Slider(value=reveal,onValueChange={reveal=it},modifier=Modifier.semantics{contentDescription="Reveal original image"})
 }
 
 @Composable private fun GarmentArt(product:Product, modifier:Modifier=Modifier) {

@@ -1,0 +1,40 @@
+package mirror
+
+fun main() {
+    val q = TryOnQueue<Any>()
+    val person = Any()
+    val garments = List(7) { Any() }
+    fun request(i: Int, category: String = "tops") = q.newRequest(person, garments[i], category, "flat-lay")
+    val a = request(0)
+    check(q.enqueue(a))
+    check(!q.enqueue(request(0)))
+    check(q.startNext() == a)
+    check(!q.enqueue(request(0)))
+    val b = request(1); val c = request(2)
+    check(q.enqueue(b) && q.enqueue(c) && !q.enqueue(request(3)))
+    val generated = Any()
+    check(q.finish(a.id, generated)?.image === generated)
+    check(q.cached(request(0))?.image === generated)
+    check(q.cached(request(0, "bottoms")) == null)
+    check(q.startNext() == b)
+    q.removePending(c.id)
+    check(q.pending.isEmpty())
+    q.clear()
+    check(q.isDiscarded(b.id) && q.history.isEmpty())
+    check(q.enqueue(c))
+    check(q.startNext() == null)
+    check(q.finish(b.id, Any()) == null)
+    check(q.startNext() == c)
+    check(q.finish(b.id, Any()) == null)
+    check(q.finish(c.id, null) == null)
+    repeat(7) {
+        val job = request(it)
+        check(q.enqueue(job))
+        check(q.startNext() == job)
+        check(q.finish(job.id, Any()) != null)
+    }
+    check(q.history.size == 4 && q.cached(request(0)) == null)
+    q.removeResult(q.history.first().request.id)
+    check(q.history.size == 3)
+    println("Try-on FIFO, deduplication, cache, cancellation and bounds passed")
+}

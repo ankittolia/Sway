@@ -13,12 +13,40 @@ MAX_BODY = 4_100_000
 MAX_IMAGE = 2_000_000
 
 
+class GpuGate:
+    """Single renderer, at most two waiters per process; no durable jobs."""
+    def __init__(self, max_waiters=2, wait_seconds=20):
+        self.lock = asyncio.Lock()
+        self.admitted = 0
+        self.capacity = max_waiters + 1
+        self.wait_seconds = wait_seconds
+
+    @asynccontextmanager
+    async def slot(self):
+        if self.admitted >= self.capacity:
+            raise HTTPException(429, "GPU queue full")
+        self.admitted += 1
+        acquired = False
+        try:
+            try:
+                # Acquire without spawning a child task; cancellation cannot orphan the lock.
+                async with asyncio.timeout(self.wait_seconds):
+                    await self.lock.acquire()
+                    acquired = True
+            except TimeoutError:
+                raise HTTPException(429, "GPU queue wait exceeded") from None
+            yield
+        finally:
+            if acquired:
+                self.lock.release()
+            self.admitted -= 1
+
 @asynccontextmanager
 async def lifespan(app):
     # Keep health available if the gateway secret is not installed, without loading GPU.
     key = os.environ.get("SWAY_GATEWAY_KEY", "")
     app.state.pipeline = None
-    app.state.lock = asyncio.Lock()
+    app.state.gate = GpuGate()
     if len(key) >= 32 and os.environ.get("SWAY_SAMPLE_ONLY") == "true":
         from fashn_vton import TryOnPipeline
         app.state.pipeline = TryOnPipeline(weights_dir="/opt/weights", device="cuda")
@@ -42,6 +70,28 @@ def render(pipeline, photos, category, photo_type):
     return buf.getvalue()
 
 
+async def render_to_completion(pipeline, photos, category, photo_type):
+    # The underlying GPU thread cannot be interrupted safely. Keep its slot
+    # until it actually exits, even if the HTTP task gets cancelled.
+    task = asyncio.create_task(run_in_threadpool(render, pipeline, photos, category, photo_type))
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            if task.cancelled():
+                raise
+            cancelled = True
+        except Exception:
+            if cancelled:
+                raise asyncio.CancelledError from None
+            raise
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
 @app.post("/render")
 async def preview(request: Request):
     from PIL import Image, UnidentifiedImageError
@@ -61,9 +111,7 @@ async def preview(request: Request):
         raise HTTPException(400, "Invalid length") from None
     if length < 0 or length > MAX_BODY:
         raise HTTPException(413, "Request too large")
-    if app.state.lock.locked():
-        raise HTTPException(429, "GPU busy")
-    async with app.state.lock:
+    async with app.state.gate.slot():
         try:
             data = bytearray()
             async for chunk in request.stream():
@@ -91,7 +139,7 @@ async def preview(request: Request):
                         if source.format != "JPEG" or not (1 <= source.width <= 2400 and 1 <= source.height <= 2400):
                             raise HTTPException(400, "Invalid image dimensions")
                         photos.append(source.convert("RGB"))
-            result = await run_in_threadpool(render, app.state.pipeline, photos, category, photo_type)
+            result = await render_to_completion(app.state.pipeline, photos, category, photo_type)
             return Response(result, media_type="image/png", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
         except HTTPException:
             raise

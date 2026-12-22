@@ -36,7 +36,7 @@ update sway_beta.settings set accepting_requests=false where singleton;
 select * from sway_beta.settings;
 ```
 
-A pause blocks new reservations, not already-running requests or GPU billing. Stop/pause the Space itself before the grant ends; keep Worker flags disabled if uncertain. The dedicated endpoint still rejects simultaneous GPU requests as busy; background jobs, durable queues, and image caching are not part of this quota change. Local browsing and saves are not counted by the inference RPC.
+A pause blocks new reservations, not already-running requests or GPU billing. Stop/pause the Space itself before the grant ends; keep Worker flags disabled if uncertain. The dedicated endpoint queues at most two waiting requests per inference process for up to 20 seconds; excess/expired requests return 429 and still count if already reserved. Android debug builds also queue up to three outstanding looks locally, and cache up to four exact-input results in session memory. Durable background jobs and server-side image caching are not implemented. Local browsing and saves are not counted by the inference RPC.
 
 Start with 1–2 Android debug devices and check valid/invalid codes, quota exhaustion, busy/timeout behavior, identity and garment fidelity. Scale gradually to 50 only after measuring real throughput and reviewing grant terms. Use licensed or synthetic non-sensitive sample photos only; the consent flag is not a technical guarantee that a photo contains no personal data. Do not enable personal-photo testing until privacy, retention and deletion safeguards are validated. iOS cloud try-on is not implemented and release-mode generation remains disabled.
 
