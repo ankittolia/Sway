@@ -69,3 +69,41 @@ test('an overlapping request does not start another upstream call',async()=>{
   const first=w.fetch(req(),config);await started;
   assert.equal((await w.fetch(req(),config)).status,429);release();assert.equal((await first).status,200);assert.equal(calls,2);
 });
+
+test('reuses credentials only until provider rejects the token',async(t)=>{
+  t.mock.timers.enable({apis:['Date'],now:100000});
+  let tokens=0,searches=0;
+  const w=createWorker(async(url,init)=>{
+    if(url.includes('access_token'))return Response.json({access_token:'token-'+(++tokens),expires_in:3600});
+    searches++;
+    assert.equal(init.headers.Authorization,'Bearer token-'+tokens);
+    if(searches===2)return new Response('',{status:401});
+    return Response.json(sample);
+  });
+  assert.equal((await w.fetch(req('category=jackets'),config)).status,200);
+  t.mock.timers.tick(501);
+  assert.equal((await w.fetch(req('category=shirts'),config)).status,502);
+  assert.equal(tokens,1);
+  t.mock.timers.tick(501);
+  assert.equal((await w.fetch(req('category=pants'),config)).status,200);
+  assert.equal(tokens,2);
+});
+test('catalog results are fetched fresh for each query and credentials rotate safely',async(t)=>{
+  t.mock.timers.enable({apis:['Date'],now:100000});
+  let tokens=0,searches=0;
+  const w=createWorker(async(url,init)=>{
+    if(url.includes('access_token')){
+      const body=JSON.parse(init.body);assert.equal(body.client_secret,tokens===0?'test-secret':'rotated-secret');
+      return Response.json({access_token:'token-'+(++tokens),expires_in:3600});
+    }
+    assert.equal(init.headers.Authorization,'Bearer token-'+tokens);
+    searches++;return Response.json(sample);
+  });
+  assert.equal((await w.fetch(req('category=jackets'),config)).status,200);
+  t.mock.timers.tick(501);
+  assert.equal((await w.fetch(req('category=jackets'),config)).status,200);
+  assert.equal(tokens,1);
+  t.mock.timers.tick(501);
+  assert.equal((await w.fetch(req('category=jackets'),{...config,SHOPIFY_CLIENT_SECRET:'rotated-secret'})).status,200);
+  assert.equal(tokens,2);assert.equal(searches,3);
+});
