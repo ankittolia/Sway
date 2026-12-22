@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package mirror.android
 
 import android.graphics.Bitmap
@@ -8,6 +9,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -106,7 +112,7 @@ private suspend fun render(token:String,item:String,person:ByteArray):ImageBitma
 }
 private data class Sample(val bytes:ByteArray,val image:ImageBitmap)
 @Composable internal fun LiveRetailerDiscover(onClose:()->Unit){
-    val scope=rememberCoroutineScope();val context=LocalContext.current;val uriHandler=LocalUriHandler.current
+    val scope=rememberCoroutineScope();val context=LocalContext.current;val uriHandler=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var token by remember{mutableStateOf("")};var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var retailer by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var price by remember{mutableStateOf("")}
     var showFilters by remember{mutableStateOf(false)}
@@ -152,17 +158,22 @@ private data class Sample(val bytes:ByteArray,val image:ImageBitmap)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(selected!=null)"Your mirror" else "Shop retailers",fontSize=28.sp,fontFamily=FontFamily.Serif,modifier=Modifier.weight(1f));TextButton(enabled=!busy,onClick={if(selected!=null){selected=null;result=null;status=""}else onClose()}){Text("Back")}}
         if(selected==null){
-            Text("Developer preview · live Shopify listings",fontSize=12.sp)
+            Text("Developer preview · live Shopify listings",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(token,{clear();clearPhoto();token=it.take(256);status=""},label={Text("Developer access code")},singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(q,{q=it.take(120)},label={Text("Find your next look")},enabled=!busy,singleLine=true,modifier=Modifier.fillMaxWidth())
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){categories.forEach{c->FilterChip(selected=category==c,enabled=!busy,onClick={category=c},label={Text(c.replaceFirstChar{it.uppercase()})})}}
-            TextButton(onClick={showFilters=!showFilters}){Text(if(showFilters)"Hide filters" else "Retailer, size, color & budget")}
-            if(showFilters){
+            TextField(q,{q=it.take(120)},placeholder={Text("Find your next look")},shape=RoundedCornerShape(28.dp),colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface,unfocusedContainerColor=MaterialTheme.colorScheme.surface,focusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent,unfocusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent),enabled=!busy,singleLine=true,modifier=Modifier.fillMaxWidth())
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){categories.forEach{c->FilterChip(selected=category==c,enabled=!busy,onClick={category=c},label={Text(c.replaceFirstChar{it.uppercase()})},shape=RoundedCornerShape(24.dp),border=null,colors=FilterChipDefaults.filterChipColors(containerColor=MaterialTheme.colorScheme.surface,selectedContainerColor=MaterialTheme.colorScheme.secondaryContainer))}}
+            FilledTonalButton(enabled=!busy,onClick={showFilters=true}){Text("Filters · retailer, size, color & budget")}
+            if(showFilters) ModalBottomSheet(onDismissRequest={showFilters=false}){
+              Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text("Refine your search",style=MaterialTheme.typography.headlineSmall)
                 OutlinedTextField(retailer,{retailer=it.take(253)},label={Text("Retailer domain")},enabled=!busy,modifier=Modifier.fillMaxWidth(),singleLine=true)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(size,{size=it.take(40)},label={Text("Size")},enabled=!busy,modifier=Modifier.weight(1f),singleLine=true);OutlinedTextField(color,{color=it.take(40)},label={Text("Color")},enabled=!busy,modifier=Modifier.weight(1f),singleLine=true)}
                 OutlinedTextField(price,{price=it.take(5)},label={Text("Maximum USD")},enabled=!busy,modifier=Modifier.fillMaxWidth(),singleLine=true)
+                Button(onClick={showFilters=false},modifier=Modifier.fillMaxWidth()){Text("Done")}
+                Spacer(Modifier.height(16.dp))
+              }
             }
-            Button(onClick={search()},enabled=!busy&&validToken(token),modifier=Modifier.fillMaxWidth()){Text("Find looks")}
+            Button(onClick={search()},enabled=!busy&&validToken(token),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Find looks")}
             if(visiblePage!=null&&visiblePage.looks.isNotEmpty()){
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     visiblePage.looks.distinctBy{it.domain}.forEach{item->AssistChip(onClick={retailer=item.domain;search()},enabled=!busy,label={Text(item.seller)})}
@@ -172,12 +183,13 @@ private data class Sample(val bytes:ByteArray,val image:ImageBitmap)
             }
             if(look!=null){
                 var drag by remember(look.id){mutableFloatStateOf(0f)};var dragY by remember(look.id){mutableFloatStateOf(0f)}
-                fun vote(save:Boolean,love:Boolean=false){if(busy)return;if(save&&look.id !in saved)saved.add(look.id);if(love&&look.id !in loved)loved.add(look.id);index++}
+                val slide by animateFloatAsState(drag,spring(),label="retailSlide");val lift by animateFloatAsState(dragY,spring(),label="retailLift")
+                fun vote(save:Boolean,love:Boolean=false){if(busy)return;if(save&&look.id !in saved)saved.add(look.id);if(love&&look.id !in loved)loved.add(look.id);haptic.performHapticFeedback(HapticFeedbackType.LongPress);drag=0f;dragY=0f;index++}
                 Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()){
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        RetailImage(look,Modifier.fillMaxWidth().height(275.dp).pointerInput(look.id,busy){detectDragGestures(onDragStart={drag=0f;dragY=0f},onDragEnd={if(dragY< -100&&kotlin.math.abs(dragY)>kotlin.math.abs(drag))vote(true,true)else if(drag>90)vote(true)else if(drag< -90)vote(false)}){change,delta->change.consume();drag+=delta.x;dragY+=delta.y}})
+                        RetailImage(look,Modifier.fillMaxWidth().aspectRatio(4f/5f).graphicsLayer{translationX=slide;translationY=lift;rotationZ=slide/40f}.pointerInput(look.id,busy){detectDragGestures(onDragStart={drag=0f;dragY=0f},onDragCancel={drag=0f;dragY=0f},onDragEnd={if(dragY< -100&&kotlin.math.abs(dragY)>kotlin.math.abs(drag))vote(true,true)else if(drag>90)vote(true)else if(drag< -90)vote(false)else{drag=0f;dragY=0f}}){change,delta->change.consume();drag+=delta.x;dragY+=delta.y}})
                         Text(look.title,fontFamily=FontFamily.Serif,fontSize=27.sp);Text(look.seller+" · "+look.price);Text(look.options,fontSize=12.sp)
-                        Button(colors=ButtonDefaults.buttonColors(containerColor=androidx.compose.ui.graphics.Color(0xFF673B52),contentColor=androidx.compose.ui.graphics.Color.White),enabled=!busy&&look.tryId!=null,onClick={selected=look;result=look.tryId?.let{cache[it]};status="";if(result==null)generate(look)},modifier=Modifier.fillMaxWidth()){Text("Try on me")}
+                        Button(enabled=!busy&&look.tryId!=null,onClick={selected=look;result=look.tryId?.let{cache[it]};status="";if(result==null)generate(look)},modifier=Modifier.fillMaxWidth()){Text("Try on me")}
                         if(look.tryId==null)Text("Not yet approved for AI try-on.",fontSize=12.sp)
                         TextButton(onClick={runCatching{uriHandler.openUri(look.link)}},enabled=!busy){Text("View at retailer")}
                     }
@@ -215,6 +227,6 @@ private val filterSet=setOf("cursor")
     LaunchedEffect(look.image){try{image=imageFor(look.image)}catch(e:CancellationException){throw e}catch(_:Exception){image=null}finally{loading=false}}
     Box(modifier.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){
         val photo=image;if(photo!=null)Image(photo,look.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
-        else if(loading)CircularProgressIndicator() else Text("Retailer image unavailable")
+        else if(loading){Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){Text("Loading photo…",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)}} else Text("Retailer image unavailable")
     }
 }

@@ -21,14 +21,15 @@ struct SwayView: View {
     @State private var preview: UIImage?
     @State private var photoError = false
     @State private var filters = false
+    @State private var retailerPresented = false
     @State private var offset = CGSize.zero
     @Namespace private var indicator
     private let feeds = ["For You","Trending","New","Deals"]
     private let destinations = ["Discover","Stylist","Mirror","Closet","You"]
     private let icons = ["rectangle.stack","sparkles","viewfinder","heart","person.crop.circle"]
-    private var bg: Color { light ? Color(red:0.96,green:0.95,blue:0.92) : Color(red:0.067,green:0.075,blue:0.067) }
-    private var panel: Color { light ? Color(red:0.90,green:0.88,blue:0.84) : Color(red:0.145,green:0.16,blue:0.145) }
-    private var accent: Color { light ? Color(red:0.19,green:0.30,blue:0.22) : Color(red:0.86,green:0.91,blue:0.77) }
+    private var bg: Color { light ? Color(red:0.973,green:0.961,blue:0.937) : Color(red:0.078,green:0.102,blue:0.094) }
+    private var panel: Color { light ? Color(red:0.933,green:0.910,blue:0.867) : Color(red:0.137,green:0.176,blue:0.161) }
+    private var accent: Color { light ? Color(red:0.161,green:0.294,blue:0.239) : Color(red:0.902,green:0.800,blue:0.624) }
     private func refresh() { snapshot = session.snapshot(); revision += 1 }
     private func syncControls() { category = session.category; budget = Double(session.budgetCents)/100 }
     private func vote(_ v: Vote, id: String) {
@@ -43,17 +44,53 @@ struct SwayView: View {
         let _ = revision
         VStack(spacing:10) {
             HStack {
-                Text("sway.").font(.system(size:40,weight:.bold))
+                Text("sway.").font(.system(size:34,weight:.bold))
                 Spacer()
-                Button(light ? "Dark" : "Light") { light.toggle() }
-                Button("Saved \(session.savedCount())") { destination = "Closet" }
+                Button { light.toggle() } label: { Image(systemName:light ? "moon" : "sun.max").frame(minWidth:44,minHeight:44) }.buttonStyle(.plain).accessibilityLabel(light ? "Dark theme" : "Light theme")
+                Button { destination = "Closet" } label: { Label("\(session.savedCount())",systemImage:"heart").frame(minHeight:44) }.buttonStyle(.plain).accessibilityLabel("Saved looks: \(session.savedCount())")
+            }.padding(.horizontal,16)
+            // System tabs adopt the platform's native appearance (Liquid Glass on iOS 26+).
+            TabView(selection:$destination) {
+                ForEach(Array(destinations.enumerated()),id:\.offset) { i,name in
+                    tabContent(name)
+                        .padding(.horizontal,16)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                        .background(bg)
+                        .tabItem { Label(name,systemImage:icons[i]) }
+                        .tag(name)
+                }
             }
-            Group {
-                switch destination {
+        }.padding(.top,8).background(bg.ignoresSafeArea()).tint(accent).preferredColorScheme(light ? .light : .dark)
+        .task { session.restore(value:snapshot); syncControls(); revision += 1 }
+        .task(id:photo) {
+            preview=nil; photoError=false
+            guard let photo else { return }
+            do {
+                let data = try await photo.loadTransferable(type:Data.self)
+                guard !Task.isCancelled else { return }
+                if let data, data.count <= 20_000_000, let image=UIImage(data:data) { preview=image } else { photoError=true }
+            } catch { if !Task.isCancelled { photoError=true } }
+        }
+        #if DEBUG
+        .fullScreenCover(isPresented:$retailerPresented) {
+            RetailerDiscover(onClose:{retailerPresented=false})
+                .padding(16).background(bg.ignoresSafeArea()).tint(accent)
+                .preferredColorScheme(light ? .light : .dark)
+        }
+        #endif
+        .sheet(isPresented:$filters) {
+            VStack(alignment:.leading,spacing:20) {
+                heading("Your budget")
+                Text("Up to $\(Int(budget))")
+                Slider(value:$budget,in:25...250,step:5).onChange(of:budget) { _,value in session.updateBudget(cents:Int32(value*100)); refresh() }
+                Button("Done") { filters=false }.buttonStyle(.borderedProminent)
+            }.padding(24).presentationDetents([.medium]).preferredColorScheme(light ? .light : .dark)
+        }
+    }
+    @ViewBuilder private func tabContent(_ name:String) -> some View {
+        Group {
+                switch name {
                 case "Discover": discovery
-                #if DEBUG
-                case "Retailers": RetailerDiscover(onClose:{destination="Discover"})
-                #endif
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
@@ -94,39 +131,6 @@ struct SwayView: View {
                     }
                 default: profile
                 }
-            }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            HStack(spacing:4) {
-                ForEach(Array(destinations.enumerated()),id:\.offset) { i,name in
-                    Button {
-                        withAnimation(.spring(response:0.3,dampingFraction:0.8)) { destination=name }
-                    } label: {
-                        VStack(spacing:5) {
-                            Image(systemName:icons[i]).font(.system(size:20))
-                            Text(name).font(.caption2)
-                        }.frame(maxWidth:.infinity).padding(.vertical,10)
-                            .foregroundStyle(destination == name ? (light ? Color.white : Color.black) : Color.primary)
-                            .background(destination == name ? accent : Color.clear,in:RoundedRectangle(cornerRadius:22))
-                    }.buttonStyle(.plain).accessibilityAddTraits(destination == name ? .isSelected : [])
-                }
-            }.padding(7).background(panel,in:RoundedRectangle(cornerRadius:28))
-        }.padding(.horizontal,16).padding(.vertical,8).background(bg.ignoresSafeArea()).tint(accent).preferredColorScheme(light ? .light : .dark)
-        .task { session.restore(value:snapshot); syncControls(); revision += 1 }
-        .task(id:photo) {
-            preview=nil; photoError=false
-            guard let photo else { return }
-            do {
-                let data = try await photo.loadTransferable(type:Data.self)
-                guard !Task.isCancelled else { return }
-                if let data, data.count <= 20_000_000, let image=UIImage(data:data) { preview=image } else { photoError=true }
-            } catch { if !Task.isCancelled { photoError=true } }
-        }
-        .sheet(isPresented:$filters) {
-            VStack(alignment:.leading,spacing:20) {
-                heading("Your budget")
-                Text("Up to $\(Int(budget))")
-                Slider(value:$budget,in:25...250,step:5).onChange(of:budget) { _,value in session.updateBudget(cents:Int32(value*100)); refresh() }
-                Button("Done") { filters=false }.buttonStyle(.borderedProminent)
-            }.padding(24).presentationDetents([.medium]).preferredColorScheme(light ? .light : .dark)
         }
     }
     private func heading(_ title:String) -> some View { Text(title).font(.system(size:32,design:.serif)) }
@@ -134,13 +138,13 @@ struct SwayView: View {
         HStack {
             Image(systemName:"sparkles").foregroundStyle(accent)
             TextField("Find your next look",text:$query)
-            Button("Filter") { filters=true }
-        }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:26))
+            Button { filters=true } label: { Image(systemName:"slider.horizontal.3").frame(minWidth:44,minHeight:44) }.buttonStyle(.plain).accessibilityLabel("Filters")
+        }.padding(.horizontal,14).background(panel,in:Capsule())
     }
     private var discovery: some View {
         VStack(alignment:.leading,spacing:10) {
             #if DEBUG
-            Button("Shop real retailers") { destination="Retailers" }.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
+            Button { retailerPresented=true } label: { HStack { Text("Shop real retailers"); Spacer(); Image(systemName:"arrow.right") }.padding(.vertical,6) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
             #endif
             HStack(spacing:12) {
                 ForEach(feeds,id:\.self) { name in
@@ -152,7 +156,7 @@ struct SwayView: View {
                                 Capsule().fill(Color.clear).frame(height:3)
                                 if feed == name { Capsule().fill(accent).frame(height:3).matchedGeometryEffect(id:"indicator",in:indicator) }
                             }
-                        }.frame(maxWidth:.infinity)
+                        }.frame(maxWidth:.infinity,minHeight:44)
                     }.buttonStyle(.plain).accessibilityAddTraits(feed == name ? .isSelected : [])
                 }
             }.contentShape(Rectangle()).simultaneousGesture(DragGesture(minimumDistance:35).onEnded { value in
@@ -165,19 +169,19 @@ struct SwayView: View {
                     ForEach(["All","Jackets","Shirts","Pants"],id:\.self) { name in
                         Button { category=name;session.updateCategory(value:name);refresh() } label: {
                             Text(name).font(.subheadline).padding(.horizontal,15).padding(.vertical,8)
-                                .background(category == name ? accent : panel,in:Capsule())
+                                .frame(minHeight:44).background(category == name ? accent : panel,in:Capsule())
                                 .foregroundStyle(category == name ? (light ? Color.white : Color.black) : Color.primary)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).accessibilityAddTraits(category == name ? .isSelected : [])
                     }
                 }
             }
-            Text(feed == "For You" ? "THE PERSONAL EDIT" : "SAMPLE SORT · NOT LIVE").font(.caption2).tracking(2).foregroundStyle(accent)
+            Text(feed == "For You" ? "Sample collection" : "Sample sort · not live").font(.caption).foregroundStyle(.secondary)
             if let p=session.currentFor(feed:feed,query:query) {
                 GeometryReader { geo in
                     GarmentArt(id:p.id).frame(width:geo.size.width,height:geo.size.height)
                         .overlay(alignment:.bottomLeading) {
                             VStack(alignment:.leading,spacing:6) {
-                                Text("STUDIO ILLUSTRATION").font(.caption2).tracking(2)
+                                Text("Illustration").font(.caption)
                                 Text(p.title).font(.system(size:29,design:.serif))
                                 Text("$\(Double(p.cents)/100,specifier:"%.2f") · sample price").font(.subheadline)
                             }.foregroundStyle(.white).padding(18).frame(maxWidth:.infinity,alignment:.leading)
@@ -208,8 +212,9 @@ struct SwayView: View {
             } else {
                 Spacer()
                 heading("You're all caught up")
-                Text("Change filters or undo a choice.")
-                Button("Undo") { session.undo();refresh() }
+                Text("Try another category or undo a choice.").foregroundStyle(.secondary)
+                Button("Clear category and search") { category="All";session.updateCategory(value:category);query="";selectFeed("For You");refresh() }.buttonStyle(.borderedProminent)
+                Button("Undo last choice") { session.undo();refresh() }
                 Spacer()
             }
             Text("Swipe card to rate · swipe or tap top tabs").font(.caption2).foregroundStyle(.secondary)

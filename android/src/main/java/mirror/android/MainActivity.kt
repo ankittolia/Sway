@@ -52,9 +52,9 @@ import mirror.Product
 import mirror.TryOnQueue
 import mirror.TryOnResult
 
-private val ink = Color(0xFF111311)
-private val lime = Color(0xFFDCE7C5)
-private val ivory = Color(0xFFF5F2EA)
+private val ink = Color(0xFF141A18)
+private val lime = Color(0xFFE6CC9F)
+private val ivory = Color(0xFFF8F5EF)
 private val feeds = listOf("For You", "Trending", "New", "Deals")
 private val destinations = listOf("Discover", "Stylist", "Mirror", "Closet", "You")
 
@@ -162,28 +162,28 @@ class MainActivity : ComponentActivity() {
     val saved = remember(revision) { session.saved() }
     val haptic = LocalHapticFeedback.current
     val bg = if (light) ivory else ink
-    val panel = if (light) Color(0xFFE5E1D6) else Color(0xFF252925)
+    val panel = if (light) Color(0xFFEEE8DD) else Color(0xFF232D29)
     val fg = if (light) ink else ivory
-    val accent = if (light) Color(0xFF314D39) else lime
+    val accent = if (light) Color(0xFF294B3D) else lime
     val onAccent = if (light) Color.White else ink
-    MaterialTheme(colorScheme = if (light) lightColorScheme(primary=accent,onPrimary=onAccent,background=bg,surface=panel,onSurface=fg,secondaryContainer=panel,onSecondaryContainer=fg) else darkColorScheme(primary=accent,onPrimary=onAccent,background=bg,surface=panel,onSurface=fg,secondaryContainer=panel,onSecondaryContainer=fg)) {
+    val muted = if(light) Color(0xFF565E54) else Color(0xFFB9C3BA)
+    val selection = if(light) Color(0xFFDAE6D9) else Color(0xFF394942)
+    val scheme = if(light) lightColorScheme(primary=accent,onPrimary=onAccent,background=bg,onBackground=fg,surface=panel,onSurface=fg,onSurfaceVariant=muted,secondaryContainer=selection,onSecondaryContainer=fg,surfaceVariant=panel,outline=muted) else darkColorScheme(primary=accent,onPrimary=onAccent,background=bg,onBackground=fg,surface=panel,onSurface=fg,onSurfaceVariant=muted,secondaryContainer=selection,onSecondaryContainer=fg,surfaceVariant=panel,outline=muted)
+    MaterialTheme(colorScheme=scheme, shapes=Shapes(small=RoundedCornerShape(12.dp),medium=RoundedCornerShape(20.dp),large=RoundedCornerShape(28.dp))) {
         Scaffold(containerColor=bg, bottomBar={
-            Surface(shape=RoundedCornerShape(28.dp),color=panel,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp)) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=5.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
-                    destinations.forEachIndexed { i,name ->
-                        val chosen=destination==name
-                        val fill by androidx.compose.animation.animateColorAsState(if(chosen) accent else Color.Transparent,label="nav")
-                        Column(Modifier.weight(1f).heightIn(min=48.dp).clip(RoundedCornerShape(18.dp)).background(fill).clickable(role=Role.Tab){destination=name}.semantics{selected=chosen}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                            SwayIcon(listOf("discover","spark","mirror","heart","person")[i],if(chosen) onAccent else fg,Modifier.size(22.dp))
-                            Text(name,fontSize=10.sp,color=if(chosen) onAccent else fg,maxLines=1)
-                        }
-                    }
+            NavigationBar(containerColor=panel,contentColor=fg,tonalElevation=0.dp) {
+                destinations.forEachIndexed { i,name ->
+                    val chosen=destination==name || (name=="Discover" && destination=="Retailers")
+                    NavigationBarItem(selected=chosen,onClick={destination=name},
+                        icon={SwayIcon(listOf("discover","spark","mirror","heart","person")[i],if(chosen) fg else muted,Modifier.size(24.dp))},
+                        label={Text(name,maxLines=1)},alwaysShowLabel=true,
+                        colors=NavigationBarItemDefaults.colors(selectedIconColor=fg,selectedTextColor=fg,indicatorColor=selection,unselectedIconColor=muted,unselectedTextColor=muted))
                 }
             }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Text("sway.",fontSize=38.sp,fontWeight=FontWeight.Bold,color=fg)
+                    Text("sway.",fontSize=34.sp,fontWeight=FontWeight.Bold,color=fg)
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick={light=!light;prefs.edit().putBoolean("light",light).apply()}) { SwayIcon(if(light) "moon" else "sun",accent,Modifier.size(24.dp),if(light) "Dark theme" else "Light theme") }
                     TextButton(onClick={destination="Closet"}) { SwayIcon("heart",accent,Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text(saved.size.toString()) }
@@ -204,18 +204,18 @@ class MainActivity : ComponentActivity() {
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
                     "Discover" -> {
-                        if(tryOnEnabled) OutlinedButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Shop real retailers")}
-                        TabRow(selectedTabIndex=feeds.indexOf(feed),containerColor=bg,contentColor=accent,modifier=Modifier.pointerInput(feed){
+                        if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Shop real retailers",Modifier.weight(1f)); Text("→")}
+                        SecondaryTabRow(selectedTabIndex=feeds.indexOf(feed),containerColor=bg,contentColor=accent,divider={},modifier=Modifier.pointerInput(feed){
                             var drag=0f
                             detectHorizontalDragGestures(onDragStart={drag=0f},onDragEnd={
                                 if(kotlin.math.abs(drag)>70) feed=feeds[(feeds.indexOf(feed)+if(drag<0) 1 else -1).coerceIn(0,feeds.lastIndex)]
                             }) { change,amount -> change.consume();drag+=amount }
-                        }) { feeds.forEach { name -> Tab(selected=feed==name,onClick={feed=name},text={Text(name,fontSize=12.sp,maxLines=1)}) } }
-                        OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(26.dp),placeholder={Text("Find your next look")},leadingIcon={SwayIcon("spark",accent,Modifier.size(22.dp))},trailingIcon={IconButton(onClick={filters=true}){SwayIcon("filter",accent,Modifier.size(22.dp),"Filters")}})
+                        }) { feeds.forEach { name -> Tab(selected=feed==name,onClick={feed=name},text={Text(name,fontSize=13.sp,fontWeight=if(feed==name) FontWeight.SemiBold else FontWeight.Normal,maxLines=1)}) } }
+                        TextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(28.dp),colors=TextFieldDefaults.colors(focusedContainerColor=panel,unfocusedContainerColor=panel,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent),placeholder={Text("Find your next look")},leadingIcon={SwayIcon("spark",accent,Modifier.size(22.dp))},trailingIcon={IconButton(onClick={filters=true}){SwayIcon("filter",accent,Modifier.size(22.dp),"Filters")}})
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            listOf("All","Jackets","Shirts","Pants").forEach { c -> FilterChip(selected=category==c,onClick={category=c;session.updateCategory(c);refresh()},label={Text(c)},shape=RoundedCornerShape(24.dp)) }
+                            listOf("All","Jackets","Shirts","Pants").forEach { c -> FilterChip(selected=category==c,onClick={category=c;session.updateCategory(c);refresh()},label={Text(c)},shape=RoundedCornerShape(24.dp),border=null,colors=FilterChipDefaults.filterChipColors(containerColor=panel,selectedContainerColor=selection,selectedLabelColor=fg)) }
                         }
-                        Text(if(feed=="For You") "THE PERSONAL EDIT" else "SAMPLE SORT · NOT LIVE",fontSize=10.sp,letterSpacing=2.sp,color=accent)
+                        Text(if(feed=="For You") "Sample collection" else "Sample sort · not live",style=MaterialTheme.typography.labelMedium,color=muted)
                         if(product!=null) {
                             var dx by remember(product.id){mutableFloatStateOf(0f)}
                             var dy by remember(product.id){mutableFloatStateOf(0f)}
@@ -232,7 +232,7 @@ class MainActivity : ComponentActivity() {
                             }) {
                                 GarmentArt(product,Modifier.fillMaxSize())
                                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.86f)))).padding(18.dp)) {
-                                    Text("STUDIO ILLUSTRATION",color=lime,fontSize=10.sp,letterSpacing=2.sp)
+                                    Text("Illustration",color=lime,style=MaterialTheme.typography.labelMedium)
                                     Text(product.title,color=Color.White,fontSize=27.sp,fontFamily=FontFamily.Serif)
                                     Text("USD "+product.cents/100.0+" · sample price",color=Color.White)
                                 }
@@ -247,7 +247,7 @@ class MainActivity : ComponentActivity() {
                             }
                         } else {
                             Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
-                                Column(horizontalAlignment=Alignment.CenterHorizontally){Text("You're all caught up",fontSize=24.sp);Text("Change filters or undo a choice.");TextButton(onClick={session.undo();refresh()}){Text("Undo")}}
+                                Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){SwayIcon("spark",accent,Modifier.size(38.dp));Text("You're all caught up",fontSize=24.sp,fontFamily=FontFamily.Serif);Text("Try another category or undo a choice.",color=muted);FilledTonalButton(onClick={category="All";session.updateCategory(category);query="";feed="For You";refresh()}){Text("Clear category and search")};TextButton(onClick={session.undo();refresh()}){Text("Undo last choice")}}
                             }
                         }
                         Text("← Pass     ↑ Love     Save →",fontSize=10.sp,color=fg,modifier=Modifier.align(Alignment.CenterHorizontally))
