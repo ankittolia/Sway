@@ -1,3 +1,4 @@
+import {createCatalog,catalogConfigured,profile} from './catalog.mjs';
 // SWAY sample-only development gateway. Never log photos, tokens or upstream responses.
 const ORIGIN = 'https://fashn-ai-fashn-vton-1-5.hf.space';
 const API = ORIGIN + '/gradio_api';
@@ -86,9 +87,11 @@ async function dedicatedPreview(person,garment,category,photoType,env,fetcher){
   if(!image.ok){await image.body?.cancel();throw new GatewayError(image.status===429?429:502,'Cloud GPU unavailable. Please try again later.');}
   return imageResponse(image);
 }
-export function createWorker(fetcher=fetch){return {async fetch(request,env){
+export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher);return {async fetch(request,env){
   const path=new URL(request.url).pathname;
-  if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),provider:env.SWAY_PROVIDER||'huggingface'});
+  if(request.method==='GET'&&path==='/.well-known/ucp')return json(200,profile);
+  if(request.method==='GET'&&path==='/v1/catalog/search')return catalog(request,env,json,matches);
+  if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
   if(path!=='/v1/try-on'||request.method!=='POST')return json(404,{error:'Not found'});
   if(!configured(env))return json(503,{error:'Sample-only try-on is not configured'});
   const auth=request.headers.get('authorization')||'';
@@ -112,4 +115,5 @@ export function createWorker(fetcher=fetch){return {async fetch(request,env){
   }catch(e){return json(e instanceof GatewayError?e.status:502,{error:e instanceof GatewayError?e.message:'Try-on unavailable. Please try later.'});}
 }};}
 export default createWorker();
+
 
