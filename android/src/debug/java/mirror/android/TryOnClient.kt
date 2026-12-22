@@ -49,8 +49,8 @@ internal suspend fun generateTryOn(person:ImageBitmap, garment:ImageBitmap, toke
         when(conn.responseCode) {
             200 -> Unit
             401 -> error("Check your SWAY access code.")
-            429 -> error("Try-on allowance reached or GPU busy. Try again later.")
-            503 -> error("The cloud preview is not configured yet.")
+            429 -> error("Try-on allowance reached or GPU queue busy. Try again later.")
+            503 -> error("Cloud preview is paused or not configured.")
             else -> error("Couldn't create a preview. Please try again later.")
         }
         check(conn.contentType?.substringBefore(';') in listOf("image/jpeg","image/png","image/webp")) { "Unexpected preview format." }
@@ -62,6 +62,12 @@ internal suspend fun generateTryOn(person:ImageBitmap, garment:ImageBitmap, toke
         val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
         BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
         check(options.outWidth in 1..2048 && options.outHeight in 1..2048){"Unexpected preview dimensions."}
-        requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size)).asImageBitmap()
+        val decoded = requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size))
+        val ratio = minOf(1f, 1200f / maxOf(decoded.width, decoded.height))
+        if (ratio == 1f) decoded.asImageBitmap() else {
+            val scaled = Bitmap.createScaledBitmap(decoded, maxOf(1,(decoded.width*ratio).toInt()), maxOf(1,(decoded.height*ratio).toInt()), true)
+            if (scaled !== decoded) decoded.recycle()
+            scaled.asImageBitmap()
+        }
     } finally { conn.disconnect() }
 }
