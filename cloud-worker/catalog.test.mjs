@@ -1,0 +1,71 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createWorker} from './worker.mjs';
+const config={SWAY_CATALOG_ENABLED:'true',SWAY_DEV_TOKEN:'t'.repeat(40),SHOPIFY_CLIENT_ID:'test-id',SHOPIFY_CLIENT_SECRET:'test-secret'};
+const req=(q='',auth=config.SWAY_DEV_TOKEN)=>new Request('https://sway.test/v1/catalog/search?'+q,{headers:{Authorization:'Bearer '+auth}});
+const noCalls=()=>{throw new Error('Unexpected upstream request');};
+const sample={jsonrpc:'2.0',id:1,result:{structuredContent:{ucp:{status:'success'},products:[{id:'p1',title:'Jacket',media:[{type:'image',url:'https://cdn.shopify.com/example.jpg'}],variants:[{id:'v1',seller:{name:'Test Merchant',domain:'merchant.example'},price:{amount:7900,currency:'USD'},url:'https://merchant.example/products/jacket?shcgid=abc&shclid=xyz',availability:{available:true},options:[{name:'Size',label:'M'}]}]}],pagination:{has_next_page:true,cursor:'opaque+/='}}}};
+test('disabled or missing config and unauthorized access do not contact provider',async()=>{
+  let calls=0;const w=createWorker(()=>{calls++;return noCalls();});
+  for(const env of [{},{...config,SWAY_CATALOG_ENABLED:'false'},{...config,SHOPIFY_CLIENT_SECRET:''}])assert.equal((await w.fetch(req(),env)).status,503);
+  assert.equal((await w.fetch(req('','wrong'),config)).status,401);
+  assert.equal(calls,0);
+});
+test('public profile and health disclose no credentials',async()=>{
+  const w=createWorker(noCalls);
+  const profile=await (await w.fetch(new Request('https://sway.test/.well-known/ucp'),config)).json();
+  assert.equal(profile.ucp.version,'2026-08-25');
+  assert.ok(profile.ucp.capabilities['dev.shopify.catalog.global']);
+  const health=await (await w.fetch(new Request('https://sway.test/health'),config)).text();
+  assert.equal(JSON.parse(health).catalog,true);
+  assert.ok(!health.includes(config.SHOPIFY_CLIENT_SECRET));
+});
+test('validation rejects invalid parameters without upstream calls',async()=>{
+  let calls=0;const w=createWorker(()=>{calls++;return noCalls();});
+  for(const query of ['category=unknown','shop=https://evil.test','max_price_cents=-1','limit=21','q=a&q=b','size=','cursor=','unexpected=1'])assert.equal((await w.fetch(req(query),config)).status,400,query);
+  assert.equal(calls,0);
+});
+test('OAuth and UCP search with retailer, category, size, color, price and pagination',async()=>{
+  let calls=0;
+  const w=createWorker(async(url,init)=>{
+    assert.equal(init.redirect,'error');calls++;
+    if(calls===1){
+      assert.equal(url,'https://api.shopify.com/auth/access_token');
+      assert.deepEqual(JSON.parse(init.body),{grant_type:'client_credentials',client_id:'test-id',client_secret:'test-secret'});
+      return Response.json({access_token:'provider-token',expires_in:3600});
+    }
+    assert.equal(url,'https://catalog.shopify.com/api/ucp/mcp');
+    assert.equal(init.headers.Authorization,'Bearer provider-token');
+    const body=JSON.parse(init.body);assert.equal(body.params.name,'search_catalog');
+    const {catalog,meta}=body.params.arguments;
+    assert.match(meta['ucp-agent'].profile,/\/\.well-known\/ucp$/);
+    assert.equal(catalog.query,'linen jackets');
+    assert.deepEqual(catalog.filters,{ships_to:{country:'US'},available:true,shops:['merchant.example'],attributes:[{name:'Color',values:['Black']},{name:'Size',values:['M']}],price:{max:10000}});
+    assert.deepEqual(catalog.pagination,{limit:12,cursor:'opaque+/='});
+    return Response.json(sample);
+  });
+  const response=await w.fetch(req('q=linen&category=jackets&shop=merchant.example&size=M&color=Black&max_price_cents=10000&cursor=opaque%2B%2F%3D'),config);
+  assert.equal(response.status,200);
+  const result=await response.json();assert.equal(result.source,'shopify');assert.equal(result.try_on_allowed,false);assert.equal(result.next_cursor,'opaque+/=');
+  assert.equal(result.products[0].offers[0].url,sample.result.structuredContent.products[0].variants[0].url);
+  assert.equal(result.products[0].offers[0].price.amount,7900);
+  assert.equal(response.headers.get('Cache-Control'),'no-store');
+  assert.equal(calls,2);
+});
+test('empty successful results distinct from errors, unsafe URLs excluded',async()=>{
+  const invalid=structuredClone(sample);invalid.result.structuredContent.products[0].variants[0].url='javascript:alert(1)';
+  const w=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(invalid));
+  const res=await w.fetch(req(),config);assert.equal(res.status,200);assert.deepEqual((await res.json()).products,[]);
+});
+test('provider quota and malformed or unsuccessful payload never leak upstream contents',async()=>{
+  for(const [provider,status] of [[()=>new Response('secret debug output',{status:429}),429],[()=>Response.json({jsonrpc:'2.0',id:1,error:{message:'secret debug output'}}),502],[()=>new Response('not JSON'),502],[()=>Response.json({jsonrpc:'2.0',id:1,result:{structuredContent:{ucp:{status:'failure'},products:[]}}}),502]]){
+    const w=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):provider());
+    const res=await w.fetch(req(),config);assert.equal(res.status,status);assert.ok(!(await res.text()).includes('secret debug output'));
+  }
+});
+test('an overlapping request does not start another upstream call',async()=>{
+  let release,entered;const wait=new Promise(r=>release=r),started=new Promise(r=>entered=r);
+  let calls=0;const w=createWorker(async(url)=>{calls++;if(url.includes('access_token')){entered();await wait;return Response.json({access_token:'test'});}return Response.json(sample);});
+  const first=w.fetch(req(),config);await started;
+  assert.equal((await w.fetch(req(),config)).status,429);release();assert.equal((await first).status,200);assert.equal(calls,2);
+});
