@@ -17,6 +17,10 @@ private struct GuestLook: Identifiable {
     let options:String
     let link:URL
     let image:URL?
+    let cents:Int
+    let currency:String
+    let rating:Double?
+    let reviews:Int
 }
 private struct GuestPage { let looks:[GuestLook]; let cursor:String? }
 private func safeGuestURL(_ raw:String?)->URL? {
@@ -74,7 +78,7 @@ private func guestPage(params:[String:String]) async throws -> GuestPage{
             let image=safeGuestURL(o["image_url"] as? String) ?? safeGuestURL(p["image_url"] as? String)
             let formatter=NumberFormatter();formatter.numberStyle = .currency;formatter.currencyCode=currency
             let label=formatter.string(from:NSNumber(value:Double(amount)/100)) ?? "\(currency) \(Double(amount)/100)"
-            looks.append(GuestLook(id:id,title:title,seller:name,domain:domain,price:label,options:optionText,link:link,image:image))
+            looks.append(GuestLook(id:id,title:title,seller:name,domain:domain,price:label,options:optionText,link:link,image:image,cents:amount,currency:currency,rating:(o["rating"] as? [String:Any])?["value"] as? Double,reviews:(o["rating"] as? [String:Any])?["count"] as? Int ?? 0))
         }
     }
     return GuestPage(looks:looks,cursor:root["next_cursor"] as? String)
@@ -91,8 +95,31 @@ private func loadGuestPhoto(_ url:URL,width:Int=1080) async -> UIImage? {
     guard url.host=="cdn.shopify.com",let data=try? await guestBytes(URLRequest(url:guestDisplayURL(url,width:width),timeoutInterval:12),limit:8_000_000,image:true),!Task.isCancelled else{return nil}
     return guestThumbnail(data)
 }
+private let guestStyleTerms=["jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","sneakers","boots","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red"]
+private let guestWordSeparator=CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyz0123456789-").inverted
+private func guestTasteTags(_ look:GuestLook)->Set<String>{
+    let words=Set((look.title+" "+look.options).lowercased().components(separatedBy:guestWordSeparator))
+    return Set(guestStyleTerms.filter{words.contains($0)||words.contains($0+"s")}).union(["seller:"+look.domain])
+}
+private struct GuestTasteVote { let id:String;let tags:Set<String>;let keep:Bool }
+private func rankGuestLooks(_ looks:[GuestLook],category:String,budget:Int,history:[GuestTasteVote])->[GuestLook]{
+    var weights:[String:Int]=[:]
+    for vote in history.suffix(40){for tag in vote.tags{weights[tag,default:0]+=vote.keep ? 2 : -1}}
+    let preference=category.lowercased().replacingOccurrences(of:"s$",with:"",options:.regularExpression)
+    func score(_ look:GuestLook)->Double{
+        let tags=guestTasteTags(look)
+        let match=preference != "all" && tags.contains{ $0==preference || (preference=="pant" && ["pants","trousers","jeans"].contains($0)) }
+        let taste=Double(tags.reduce(0){$0+min(6,max(-4,weights[$1,default:0]))})*0.18
+        let review=look.rating.map{value in value>=1 && value<=5 && look.reviews>0 ? (value/5.0)*log(1.0+Double(min(look.reviews,1000)))/log(1001.0):0.0} ?? 0
+        return taste+review+(match ? 0.8:0)+(look.currency=="USD" && look.cents<=budget ? 0.35:0)
+    }
+    return looks.enumerated().map{($0.offset,$0.element,score($0.element))}.sorted{$0.2==$1.2 ? $0.0<$1.0 : $0.2>$1.2}.map{$0.1}
+}
 struct GuestDiscover:View {
     let onSamples:()->Void
+    var preferredCategory:String="All"
+    var preferredBudgetCents:Int=15000
+    init(onSamples:@escaping ()->Void,preferredCategory:String="All",preferredBudgetCents:Int=15000){self.onSamples=onSamples;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents}
     @State private var query=""
     @State private var category="all"
     @State private var shop=""
@@ -100,7 +127,8 @@ struct GuestDiscover:View {
     @State private var color=""
     @State private var budget=""
     @State private var filters=false
-    @State private var gridMode=true
+    @State private var gridMode=false
+    @State private var tasteHistory:[GuestTasteVote]=[]
     @State private var gridAnchor:String?
     @State private var page:GuestPage?
     @State private var index=0
@@ -139,7 +167,8 @@ struct GuestDiscover:View {
                 for item in value.looks where retailers.count<80 || retailers[item.domain] != nil {retailers[item.domain]=item.seller}
                 let previous=page
                 var seen=Set<String>()
-                let combined=((next ? previous?.looks ?? [] : [])+value.looks).filter{seen.insert($0.id).inserted}
+                let ranked=rankGuestLooks(value.looks,category:preferredCategory,budget:preferredBudgetCents,history:tasteHistory)
+                let combined=((next ? previous?.looks ?? [] : [])+ranked).filter{seen.insert($0.id).inserted}
                 let anchorIndex=gridAnchor.flatMap{anchor in combined.firstIndex(where:{$0.id==anchor})} ?? 0
                 let consumed=max(0,(gridMode ? anchorIndex : index)-24)
                 let drop=min(max(0,combined.count-240),consumed)
@@ -154,13 +183,17 @@ struct GuestDiscover:View {
     private func vote(_ keep:Bool){
         guard !busy,let look else{return}
         if keep && (saved.count<100 || saved[look.id] != nil){saved[look.id]=look}
-        offset = .zero;index+=1;UIImpactFeedbackGenerator(style:.soft).impactOccurred()
+        tasteHistory.append(GuestTasteVote(id:look.id,tags:guestTasteTags(look),keep:keep));if tasteHistory.count>40{tasteHistory.removeFirst()}
+        offset = .zero;index+=1
+        if let page{self.page=GuestPage(looks:Array(page.looks.prefix(index+1))+rankGuestLooks(Array(page.looks.dropFirst(index+1)),category:preferredCategory,budget:preferredBudgetCents,history:tasteHistory),cursor:page.cursor)}
+        UIImpactFeedbackGenerator(style:.soft).impactOccurred()
         if (page?.looks.count ?? 0)-index <= 3,let cursor=page?.cursor,cursor != attemptedCursor{search(next:true)}
     }
+    private func undoVote(){if index>0{index-=1;if let look{saved.removeValue(forKey:look.id);if let h=tasteHistory.lastIndex(where:{$0.id==look.id}){tasteHistory.remove(at:h)}}}}
     var body:some View {
         ScrollView{
             VStack(alignment:.leading,spacing:12){
-                HStack{Text("Discover").font(.system(size:30,design:.serif));Spacer();Button(showSaved ? "Back to looks":"Saved this session · \(saved.count)"){showSaved.toggle()}}
+                HStack{Text(gridMode ? "Discover":"For you").font(.system(size:30,design:.serif));Spacer();Button(showSaved ? "Back to looks":"Saved this session · \(saved.count)"){showSaved.toggle()}}
                 if showSaved{
                     if saved.isEmpty{Text("Save a look to revisit it here.")}
                     ForEach(saved.values.sorted{$0.title<$1.title}){item in
@@ -168,7 +201,7 @@ struct GuestDiscover:View {
                     }
                 }else{
                     HStack{Image(systemName:"magnifyingglass");TextField("Find your next look",text:$query).submitLabel(.search).onSubmit{search()}}.padding(14).background(.secondary.opacity(0.12),in:Capsule()).disabled(busy)
-                    HStack{Button("Search"){search()}.buttonStyle(.borderedProminent);Button{filters=true}label:{Label("Filters",systemImage:"slider.horizontal.3")}.buttonStyle(.bordered);Spacer();Button{gridMode.toggle();if !gridMode,let anchor=gridAnchor,let visible=page?.looks.firstIndex(where:{$0.id==anchor}){index=visible}}label:{Label(gridMode ? "Swipe":"Grid",systemImage:gridMode ? "rectangle.stack":"square.grid.2x2")}.buttonStyle(.bordered)}.disabled(busy)
+                    HStack{Button("Search"){search()}.buttonStyle(.borderedProminent);Button{filters=true}label:{Label("Filters",systemImage:"slider.horizontal.3")}.buttonStyle(.bordered);Spacer();Button{gridMode.toggle();if gridMode{gridAnchor=look?.id}else if let anchor=gridAnchor,let visible=page?.looks.firstIndex(where:{$0.id==anchor}){index=visible}}label:{Label(gridMode ? "Swipe":"Grid",systemImage:gridMode ? "rectangle.stack":"square.grid.2x2")}.buttonStyle(.bordered)}.disabled(busy)
                     ScrollView(.horizontal,showsIndicators:false){HStack{ForEach(guestCategories,id:\.self){c in chip(c.capitalized,selected:category==c){category=c;search()}}}}
                     if !retailers.isEmpty{
                         ScrollView(.horizontal,showsIndicators:false){HStack{chip("All retailers",selected:shop.isEmpty){shop="";search()};ForEach(retailers.keys.sorted{(retailers[$0] ?? $0)<(retailers[$1] ?? $1)},id:\.self){domain in chip(retailers[domain] ?? domain,selected:shop==domain){shop=domain;search()}}}}
@@ -212,16 +245,17 @@ struct GuestDiscover:View {
                                 withAnimation(reduceMotion ? nil:.spring()){offset = .zero}
                             })
                             Text(look.title).font(.system(size:25,design:.serif));Text(look.seller+" · "+look.price)
+                            if let rating=look.rating,look.reviews>0{Text("★ \(rating,specifier:"%.1f") · \(look.reviews) reviews").font(.caption).foregroundStyle(.secondary)}
                             if !look.options.isEmpty{Text(look.options).font(.caption)}
                             Link(destination:look.link){Text("Shop at retailer").frame(maxWidth:.infinity,minHeight:34)}.buttonStyle(.borderedProminent)
                         }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24))
-                        HStack{Button("Undo"){if index>0{index-=1;if let look{saved.removeValue(forKey:look.id)}}}.disabled(index==0);Spacer();Button("Pass"){vote(false)};Button("Save"){vote(true)}.buttonStyle(.borderedProminent)}.disabled(busy)
+                        HStack{Button("Undo"){undoVote()}.disabled(index==0);Spacer();Button("Pass"){vote(false)};Button("Save"){vote(true)}.buttonStyle(.borderedProminent)}.disabled(busy)
                     }else if busy || paging {
                         GuestLoadingCard()
                     }else {
                         Text(status.isEmpty ? "No matching looks":status)
                         Button("Try again"){search(next:page?.cursor != nil)}.buttonStyle(.borderedProminent)
-                        if index>0{Button("Undo last choice"){index-=1;if let look{saved.removeValue(forKey:look.id)}}}
+                        if index>0{Button("Undo last choice"){undoVote()}}
                     }
                     if !status.isEmpty && look != nil{Text(status).font(.subheadline)}
                     if !busy && !paging && page?.cursor != nil && look != nil{Button("More looks"){search(next:true)}.buttonStyle(.bordered)}
@@ -252,7 +286,7 @@ struct GuestDiscover:View {
                 }
             }
         }
-        .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];saved=[:];retailers=[:];showSaved=false}
+        .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];saved=[:];tasteHistory=[];retailers=[:];showSaved=false}
         .sheet(isPresented:$filters){
             VStack(alignment:.leading,spacing:16){
                 Text("Refine your looks").font(.title2.weight(.semibold))

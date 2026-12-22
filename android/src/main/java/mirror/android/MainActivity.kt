@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
-                    "Discover" -> GuestDiscover(onSamples={destination="Samples"})
+                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt())
                     "Samples" -> {
                         TextButton(onClick={destination="Discover"}){Text("Back to live discovery")}
                         if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Developer try-on tools",Modifier.weight(1f)); Text("→")}

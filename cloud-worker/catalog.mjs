@@ -47,6 +47,8 @@ async function responseJson(res,max){
 function safeUrl(s){try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&s.length<=4096?s:null;}catch{return null;}}
 const str=(v,max=300)=>typeof v==='string'&&v.length<=max?v:null;
 const money=v=>Number.isSafeInteger(v?.amount)&&v.amount>=0&&/^[A-Z]{3}$/.test(v.currency)?{amount:v.amount,currency:v.currency}:null;
+// Optional provider review signals, not sales or real-time trend measurements.
+function rating(v){return Number.isFinite(v?.value)&&v.value>=1&&v.value<=5&&v.scale_min===1&&v.scale_max===5&&Number.isSafeInteger(v.count)&&v.count>0?{value:v.value,count:v.count}:null;}
 function image(media){return Array.isArray(media)?media.find(m=>m?.type==='image'&&safeUrl(m.url))?.url??null:null;}
 function normalize(result,env){
   const approved=approvedGarments(env);
@@ -58,7 +60,7 @@ function normalize(result,env){
     for(const v of p.variants.slice(0,50)){
       const url=safeUrl(v?.url), price=money(v?.price);
       if(!url||!price||!str(v.id)||!str(v.seller?.name)||!str(v.seller?.domain))continue;
-      offers.push({id:v.id,title:str(v.title)||p.title,seller:{name:v.seller.name,domain:v.seller.domain},url,price,list_price:money(v.list_price),available:typeof v.availability?.available==='boolean'?v.availability.available:null,options:Array.isArray(v.options)?v.options.slice(0,20).filter(o=>str(o?.name,80)&&str(o?.label,120)).map(o=>({name:o.name,label:o.label})):[],image_url:image(v.media)});
+      offers.push({id:v.id,title:str(v.title)||p.title,seller:{name:v.seller.name,domain:v.seller.domain},url,price,list_price:money(v.list_price),available:typeof v.availability?.available==='boolean'?v.availability.available:null,options:Array.isArray(v.options)?v.options.slice(0,20).filter(o=>str(o?.name,80)&&str(o?.label,120)).map(o=>({name:o.name,label:o.label})):[],image_url:image(v.media),rating:rating(v.rating)??rating(p.rating)});
     }
     if(offers.length){
       const product={id:p.id,title:p.title,image_url:image(p.media),offers};

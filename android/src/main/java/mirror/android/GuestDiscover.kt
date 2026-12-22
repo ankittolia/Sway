@@ -48,7 +48,7 @@ import java.util.Currency
 private const val guestOrigin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
 private val guestCategories = listOf("all","jackets","shirts","t-shirts","pants","hats","sunglasses","shoes","dresses")
 
-private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?)
+private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val cents:Long,val currency:String,val rating:Double?,val reviews:Int)
 private data class GuestPage(val looks:List<GuestLook>, val cursor:String?)
 private fun guestSafeHttps(value:String):URL? = runCatching { URL(value).takeIf { it.protocol=="https" && it.userInfo==null && it.port==-1 && it.host.isNotBlank() && value.length<=4096 } }.getOrNull()
 private fun guestQuery(params:Map<String,String>)=params.filterValues { it.isNotBlank() }.entries.joinToString("&"){(k,v)->URLEncoder.encode(k,"UTF-8")+"="+URLEncoder.encode(v,"UTF-8")}
@@ -90,7 +90,7 @@ private suspend fun loadGuestPage(params:Map<String,String>):GuestPage=withConte
             val label=NumberFormat.getCurrencyInstance().apply{this.currency=Currency.getInstance(currency)}.format(amount/100.0)
             val opts=o.optJSONArray("options");val options=(0 until (opts?.length()?:0)).map{n->opts!!.getJSONObject(n).let{it.getString("name")+": "+it.getString("label")}}.joinToString(" · ")
             val image=o.optString("image_url").takeUnless{it.isBlank()||it=="null"}?:p.optString("image_url").takeUnless{it.isBlank()||it=="null"}
-            looks+=GuestLook(p.getString("id")+":"+seller.getString("domain"),p.getString("title"),seller.getString("name"),seller.getString("domain"),label,options,link,image)
+            looks+=GuestLook(p.getString("id")+":"+seller.getString("domain"),p.getString("title"),seller.getString("name"),seller.getString("domain"),label,options,link,image,amount,currency,o.optJSONObject("rating")?.optDouble("value")?.takeIf{it in 1.0..5.0},o.optJSONObject("rating")?.optInt("count")?.coerceAtLeast(0)?:0)
         }
     }
     GuestPage(looks.distinctBy{it.id},root.optString("next_cursor").takeUnless{it.isBlank()||it=="null"})
@@ -103,18 +103,39 @@ private suspend fun guestImageFor(value:String?,width:Int=1080):ImageBitmap?=wit
     val displayUrl=if(url.query?.split("&")?.any{it.substringBefore("=") in listOf("width","height","signature","token")}==true || url.ref!=null)url else URL(url.toExternalForm()+(if(url.query==null)"?" else "&")+"width="+width)
     guestBitmap(guestRequestBytes(displayUrl,8_000_000,expectImage=true))
 }
-@Composable internal fun GuestDiscover(onSamples:()->Unit){
+// Lightweight local relevance model, not a real-time sales or trends feed.
+private val styleTerms=listOf("jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","sneakers","boots","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red")
+private val guestWordSeparator=Regex("[^a-z0-9-]+")
+private fun GuestLook.tasteTags():Set<String>{
+    val words=(title+" "+options).lowercase().split(guestWordSeparator).toSet()
+    return styleTerms.filter{it in words || (it+"s") in words}.toSet()+("seller:"+domain)
+}
+private data class GuestTasteVote(val id:String,val tags:Set<String>,val keep:Boolean)
+private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budgetCents:Int,history:List<GuestTasteVote>):List<GuestLook>{
+    val weights=mutableMapOf<String,Int>()
+    history.takeLast(40).forEach{vote->vote.tags.forEach{tag->weights[tag]=(weights[tag]?:0)+(if(vote.keep)2 else -1)}}
+    val category=preferredCategory.lowercase().trimEnd('s')
+    return looks.map{look->
+        val tags=look.tasteTags()
+        val match=category!="all" && tags.any{it==category || (category=="pant"&&it in listOf("pants","trousers","jeans"))}
+        val taste=tags.sumOf{(weights[it]?:0).coerceIn(-4,6)}*0.18
+        val reviews=if(look.rating!=null&&look.reviews>0) (look.rating/5.0)*kotlin.math.ln(1.0+look.reviews.coerceAtMost(1000))/kotlin.math.ln(1001.0) else 0.0
+        look to (taste+reviews+(if(match)0.8 else 0.0)+(if(look.currency=="USD"&&look.cents<=budgetCents)0.35 else 0.0))
+    }.sortedByDescending{it.second}.map{it.first}
+}
+@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredCategory:String="All",preferredBudgetCents:Int=15000){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
     var filters by remember{mutableStateOf(false)};var showSaved by remember{mutableStateOf(false)}
-    var gridMode by remember{mutableStateOf(true)};val gridState=rememberLazyGridState()
+    var gridMode by remember{mutableStateOf(false)};val gridState=rememberLazyGridState()
     val imageSlots=remember{Semaphore(4)}
     var page by remember{mutableStateOf<GuestPage?>(null)};var applied by remember{mutableStateOf<Map<String,String>>(emptyMap())}
     var index by remember{mutableIntStateOf(0)};var busy by remember{mutableStateOf(false)};var status by remember{mutableStateOf("")}
     var job by remember{mutableStateOf<Job?>(null)};var generation by remember{mutableIntStateOf(0)}
     var paging by remember{mutableStateOf(false)};var attemptedCursor by remember{mutableStateOf<String?>(null)}
     val retailers=remember{mutableStateMapOf<String,String>()};val saved=remember{mutableStateMapOf<String,GuestLook>()}
+    val tasteHistory=remember{mutableStateListOf<GuestTasteVote>()}
     val photos=remember{mutableStateMapOf<String,ImageBitmap>()};val unavailable=remember{mutableStateMapOf<String,Boolean>()}
     fun load(next:Boolean=false){
         if(busy || (next&&paging))return
@@ -130,7 +151,8 @@ private suspend fun guestImageFor(value:String?,width:Int=1080):ImageBitmap?=wit
                 if(generation!=id)return@launch
                 loaded.looks.forEach{if(retailers.size<80||it.domain in retailers)retailers[it.domain]=it.seller}
                 val previous=page
-                val combined=if(next&&previous!=null)(previous.looks+loaded.looks).distinctBy{it.id}else loaded.looks
+                val ranked=rankGuestLooks(loaded.looks,preferredCategory,preferredBudgetCents,tasteHistory)
+                val combined=if(next&&previous!=null)(previous.looks+ranked).distinctBy{it.id}else ranked
                 // Bound the session deck; keep a small undo window when paging.
                 val consumed=if(gridMode)(gridState.firstVisibleItemIndex-24).coerceAtLeast(0) else (index-24).coerceAtLeast(0)
                 val drop=(combined.size-240).coerceAtLeast(0).coerceAtMost(consumed)
@@ -173,15 +195,23 @@ private suspend fun guestImageFor(value:String?,width:Int=1080):ImageBitmap?=wit
                 }
             }
     }
-    fun vote(keep:Boolean){val item=current?:return;if(keep&&(saved.size<100||item.id in saved))saved[item.id]=item;index++;haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
+    fun undoVote(){
+        if(index<=0)return
+        index--;val item=page?.looks?.getOrNull(index)?:return
+        saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h)
+    }
+    fun vote(keep:Boolean){val item=current?:return;if(keep&&(saved.size<100||item.id in saved))saved[item.id]=item
+        tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>40)tasteHistory.removeAt(0)
+        index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     Column(Modifier.fillMaxSize().then(if(gridMode&&!showSaved)Modifier else Modifier.verticalScroll(rememberScrollState())),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){Text("Discover",fontFamily=FontFamily.Serif,fontSize=28.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "Saved this session · ${saved.size}")}}
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=28.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "Saved this session · ${saved.size}")}}
         if(showSaved){
             if(saved.isEmpty())Text("Save a look to revisit it here.")
             saved.values.forEach{item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
         }else{
             TextField(q,{q=it.take(120)},placeholder={Text("Find your next look")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={load()}))
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){FilledTonalButton(onClick={load()},enabled=!busy){Text("Search")};OutlinedButton(enabled=!busy,onClick={filters=true}){Text("Filters")};Spacer(Modifier.weight(1f));TextButton(onClick={gridMode=!gridMode;if(!gridMode)index=gridState.firstVisibleItemIndex.coerceAtMost((page?.looks?.lastIndex?:0).coerceAtLeast(0))}){Text(if(gridMode)"Swipe" else "Grid")}}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){FilledTonalButton(onClick={load()},enabled=!busy){Text("Search")};OutlinedButton(enabled=!busy,onClick={filters=true}){Text("Filters")};Spacer(Modifier.weight(1f));TextButton(onClick={gridMode=!gridMode;if(!gridMode)index=gridState.firstVisibleItemIndex.coerceAtMost((page?.looks?.lastIndex?:0).coerceAtLeast(0)) else scope.launch{gridState.scrollToItem(index.coerceAtMost((page?.looks?.lastIndex?:0).coerceAtLeast(0)))}}){Text(if(gridMode)"Swipe" else "Grid")}}
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){guestCategories.forEach{c->FilterChip(selected=category==c,enabled=!busy,onClick={category=c;load()},label={Text(c.replaceFirstChar{it.uppercase()})})}}
             if(retailers.isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=shop.isEmpty(),enabled=!busy,onClick={shop="";load()},label={Text("All retailers")})
@@ -228,12 +258,13 @@ private suspend fun guestImageFor(value:String?,width:Int=1080):ImageBitmap?=wit
                             }}
                         }
                         Text(current.title,fontFamily=FontFamily.Serif,fontSize=25.sp);Text(current.seller+" · "+current.price)
+                        if(current.rating!=null&&current.reviews>0)Text("★ ${current.rating} · ${current.reviews} reviews",style=MaterialTheme.typography.labelMedium)
                         if(current.options.isNotBlank())Text(current.options,fontSize=12.sp)
                         Button(onClick={runCatching{uri.openUri(current.link)}},modifier=Modifier.fillMaxWidth()){Text("Shop at retailer")}
                     }
                 }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){TextButton(enabled=!busy&&index>0,onClick={index--;page?.looks?.getOrNull(index)?.let{saved.remove(it.id)}}){Text("Undo")};OutlinedButton(enabled=!busy,onClick={vote(false)}){Text("Pass")};Button(enabled=!busy,onClick={vote(true)}){Text("Save")};}
-            }else if(busy || paging){GuestLoadingCard(showDetails=true)}else{Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text("Try again")};if(index>0)TextButton(onClick={index--;page?.looks?.getOrNull(index)?.let{saved.remove(it.id)}}){Text("Undo last choice")}}
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){TextButton(enabled=!busy&&index>0,onClick={undoVote()}){Text("Undo")};OutlinedButton(enabled=!busy,onClick={vote(false)}){Text("Pass")};Button(enabled=!busy,onClick={vote(true)}){Text("Save")};}
+            }else if(busy || paging){GuestLoadingCard(showDetails=true)}else{Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text("Try again")};if(index>0)TextButton(onClick={undoVote()}){Text("Undo last choice")}}
             if(status.isNotBlank()&&current!=null)Text(status)
             if(!busy&&!paging&&page?.cursor!=null&&current!=null)TextButton(onClick={load(true)}){Text("More looks")}
             Text("Live retailer listings · verify price and availability at checkout.",fontSize=11.sp)

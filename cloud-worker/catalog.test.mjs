@@ -178,3 +178,17 @@ test('guest sees no try-on identifier even for explicitly authorized garments',a
   const guestWorker=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(fixture));
   const guest=await (await guestWorker.fetch(guestReq(),env)).json();assert.equal(guest.try_on_allowed,false);assert.equal(guest.products[0].offers[0].try_on_id,undefined);
 });
+
+test('guest review signals are optional, validated, and never fabricated as trends',async()=>{
+  const fixture=structuredClone(sample);const p=fixture.result.structuredContent.products[0];
+  p.rating={value:4.8,count:125,scale_min:1,scale_max:5};
+  p.variants[0].rating={value:6,count:9,scale_min:1,scale_max:5};
+  const worker=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(fixture));
+  const res=await worker.fetch(guestReq(),guestEnv);
+  assert.equal(res.status,200);
+  const body=await res.json();assert.deepEqual(body.products[0].offers[0].rating,{value:4.8,count:125});
+  assert.equal(body.products[0].offers[0].trending,undefined);
+  const none=structuredClone(fixture);delete none.result.structuredContent.products[0].rating;
+  const worker2=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(none));
+  assert.equal((await (await worker2.fetch(guestReq(),guestEnv)).json()).products[0].offers[0].rating,null);
+});

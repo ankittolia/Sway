@@ -92,7 +92,7 @@ struct SwayView: View {
         Group {
                 switch name {
                 case "Discover":
-                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true}) }
+                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100)) }
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
