@@ -51,6 +51,9 @@ struct SwayView: View {
             Group {
                 switch destination {
                 case "Discover": discovery
+                #if DEBUG
+                case "Retailers": RetailerDiscover(onClose:{destination="Discover"})
+                #endif
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
@@ -136,6 +139,9 @@ struct SwayView: View {
     }
     private var discovery: some View {
         VStack(alignment:.leading,spacing:10) {
+            #if DEBUG
+            Button("Shop real retailers") { destination="Retailers" }.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
+            #endif
             HStack(spacing:12) {
                 ForEach(feeds,id:\.self) { name in
                     Button { selectFeed(name) } label: {
@@ -260,3 +266,4 @@ private struct GarmentArt: View {
         }.background(LinearGradient(colors:[Color(red:0.89,green:0.87,blue:0.82),Color(red:0.61,green:0.61,blue:0.55)],startPoint:.top,endPoint:.bottom)).accessibilityLabel("Illustrated garment")
     }
 }
+

@@ -24,3 +24,7 @@ See [browser-only cloud setup](docs/CLOUD_TRY_ON.md) for the sample-only Hugging
 
 ## Dedicated Hugging Face beta v0.6 (development)
 See [grant-gated Hugging Face setup](docs/HF_DEDICATED_BETA.md) for the dedicated GPU option and [Supabase beta access](docs/BETA_ACCESS.md) for the invite and quota safeguards. The beta targets up to 50 sample-only testers; deployment, real GPU throughput and billing terms are not validated. Both cloud modes remain disabled by default.
+
+
+## Native retailer developer pilot
+See [native retailer pilot](docs/NATIVE_RETAILER_PILOT.md). Debug Android and iOS include a live retailer Discover entry with an authorization-gated sample-only Mirror. Release builds retain existing sample discovery. Native compilation and live inference remain unverified.
