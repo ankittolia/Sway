@@ -202,7 +202,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 when(destination) {
+                    "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
                     "Discover" -> {
+                        if(tryOnEnabled) OutlinedButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Shop real retailers")}
                         TabRow(selectedTabIndex=feeds.indexOf(feed),containerColor=bg,contentColor=accent,modifier=Modifier.pointerInput(feed){
                             var drag=0f
                             detectHorizontalDragGestures(onDragStart={drag=0f},onDragEnd={
@@ -454,3 +456,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
