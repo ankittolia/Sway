@@ -3,6 +3,7 @@ package mirror.android
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.*
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
@@ -16,6 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -46,7 +49,7 @@ private fun guestQuery(params:Map<String,String>)=params.filterValues { it.isNot
 private fun guestRequestBytes(url:URL,limit:Int,expectImage:Boolean=false):ByteArray {
     val conn=url.openConnection() as HttpURLConnection
     try {
-        conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=25000
+        conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=if(expectImage) 12000 else 25000
         conn.useCaches=false;conn.setRequestProperty("Cache-Control","no-store")
         when(conn.responseCode){
             200->Unit
@@ -90,7 +93,9 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
     val url=value?.let(::guestSafeHttps) ?: return@withContext null
     // Only the known public Shopify CDN, no credentials, redirect, or arbitrary hosts.
     if(url.host!="cdn.shopify.com")return@withContext null
-    guestBitmap(guestRequestBytes(url,8_000_000,expectImage=true))
+    // Preserve the original product link; request a smaller display-only CDN image.
+    val displayUrl=if(url.query?.split("&")?.any{it.substringBefore("=") in listOf("width","height","signature","token")}==true || url.ref!=null)url else URL(url.toExternalForm()+(if(url.query==null)"?" else "&")+"width=1080")
+    guestBitmap(guestRequestBytes(displayUrl,8_000_000,expectImage=true))
 }
 @Composable internal fun GuestDiscover(onSamples:()->Unit){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
@@ -100,15 +105,17 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
     var page by remember{mutableStateOf<GuestPage?>(null)};var applied by remember{mutableStateOf<Map<String,String>>(emptyMap())}
     var index by remember{mutableIntStateOf(0)};var busy by remember{mutableStateOf(false)};var status by remember{mutableStateOf("")}
     var job by remember{mutableStateOf<Job?>(null)};var generation by remember{mutableIntStateOf(0)}
+    var paging by remember{mutableStateOf(false)};var attemptedCursor by remember{mutableStateOf<String?>(null)}
     val retailers=remember{mutableStateMapOf<String,String>()};val saved=remember{mutableStateMapOf<String,GuestLook>()}
     val photos=remember{mutableStateMapOf<String,ImageBitmap>()};val unavailable=remember{mutableStateMapOf<String,Boolean>()}
     fun load(next:Boolean=false){
-        if(busy)return
+        if(busy || (next&&paging))return
         val dollars=budget.trim().toIntOrNull()
         if(!next&&budget.isNotBlank()&&(dollars==null||dollars !in 1..99999)){status="Enter a valid whole-dollar budget.";return}
         val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to q.trim(),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
-        if(!next){page=null;index=0;photos.clear();unavailable.clear()}
-        job?.cancel();val id=++generation;busy=true;status=""
+        if(!next){page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null}
+        else attemptedCursor=page?.cursor
+        job?.cancel();val id=++generation;busy=!next;paging=next;status=""
         job=scope.launch{
             try{
                 val loaded=loadGuestPage(params)
@@ -124,12 +131,12 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
                 if(loaded.looks.isEmpty())status="No more matching products."
                 else if(index>=combined.size-drop)status="No new products. Try another category."
             }catch(e:CancellationException){throw e}catch(e:Exception){if(generation==id)status=(e as? IllegalStateException)?.message?:"Couldn't load products. Try again."}
-            finally{if(generation==id)busy=false}
+            finally{if(generation==id){busy=false;paging=false}}
         }
     }
     LaunchedEffect(Unit){
         load()
-        while(true){delay(300_000);job?.cancel();generation++;busy=false;saved.clear();retailers.clear();page=null;index=0;photos.clear();unavailable.clear();showSaved=false;load()}
+        while(true){delay(300_000);job?.cancel();generation++;busy=false;paging=false;saved.clear();retailers.clear();page=null;index=0;photos.clear();unavailable.clear();showSaved=false;load()}
     }
     val current=page?.looks?.getOrNull(index)
     // Only prefetch the current and next two photos; no disk cache or credentials.
@@ -137,9 +144,15 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
         val urls=page?.looks?.drop(index)?.take(3)?.mapNotNull{it.image}?.distinct().orEmpty()
         photos.keys.toList().filter{it !in urls}.forEach{photos.remove(it)}
         unavailable.keys.toList().filter{it !in urls}.forEach{unavailable.remove(it)}
-        for(url in urls)if(url !in photos && url !in unavailable){try{val photo=guestImageFor(url);if(photo!=null)photos[url]=photo else unavailable[url]=true}catch(e:CancellationException){throw e}catch(_:Exception){unavailable[url]=true}}
+        coroutineScope {
+            // The visible image and next two load independently, so a slow photo cannot block the others.
+            urls.filter{it !in photos && it !in unavailable}.forEach{url->launch{
+                try{val photo=guestImageFor(url);ensureActive();if(photo!=null)photos[url]=photo else unavailable[url]=true}
+                catch(e:CancellationException){throw e}catch(_:Exception){ensureActive();unavailable[url]=true}
+            }}
+        }
     }
-    fun vote(keep:Boolean){val item=current?:return;if(keep&&(saved.size<100||item.id in saved))saved[item.id]=item;index++;haptic.performHapticFeedback(HapticFeedbackType.LongPress);if(index>= (page?.looks?.size?:0)&&page?.cursor!=null)load(true)}
+    fun vote(keep:Boolean){val item=current?:return;if(keep&&(saved.size<100||item.id in saved))saved[item.id]=item;index++;haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text("Discover",fontFamily=FontFamily.Serif,fontSize=28.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "Saved this session · ${saved.size}")}}
         if(showSaved){
@@ -162,14 +175,19 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
                     Button(onClick={filters=false;load()},modifier=Modifier.fillMaxWidth()){Text("Show looks")}
                 }
             }
-            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(busy || paging){GuestLoadingBar(if(paging && current!=null)"Finding more looks…" else "Finding your next looks…")}
             if(current!=null){
                 var x by remember(current.id){mutableFloatStateOf(0f)};var y by remember(current.id){mutableFloatStateOf(0f)}
                 val slide by animateFloatAsState(x,spring(),label="guestSlide");val lift by animateFloatAsState(y,spring(),label="guestLift")
                 Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()){
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Box(Modifier.fillMaxWidth().aspectRatio(4f/5f).graphicsLayer{translationX=slide;translationY=lift;rotationZ=slide/40f}.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant).pointerInput(current.id,busy){detectDragGestures(onDragCancel={x=0f;y=0f},onDragEnd={if(!busy){if(y< -100&&kotlin.math.abs(y)>kotlin.math.abs(x))vote(true)else if(x>90)vote(true)else if(x< -90)vote(false)};x=0f;y=0f}){change,delta->change.consume();x+=delta.x;y+=delta.y}},contentAlignment=Alignment.Center){
-                            val photo=current.image?.let{photos[it]};if(photo!=null)Image(photo,current.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)else Text(if(current.image==null || unavailable[current.image]==true) "Retailer photo unavailable" else "Loading photo…")
+                            val photo=current.image?.let{photos[it]}
+                            key(current.id){Crossfade(targetState=photo,label="retailerPhoto"){bitmap->
+                                if(bitmap!=null)Image(bitmap,current.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                                else if(current.image==null || unavailable[current.image]==true)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text("Retailer photo unavailable")}
+                                else GuestLoadingCard(showDetails=false)
+                            }}
                         }
                         Text(current.title,fontFamily=FontFamily.Serif,fontSize=25.sp);Text(current.seller+" · "+current.price)
                         if(current.options.isNotBlank())Text(current.options,fontSize=12.sp)
@@ -177,11 +195,33 @@ private suspend fun guestImageFor(value:String?):ImageBitmap?=withContext(Dispat
                     }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){TextButton(enabled=!busy&&index>0,onClick={index--;page?.looks?.getOrNull(index)?.let{saved.remove(it.id)}}){Text("Undo")};OutlinedButton(enabled=!busy,onClick={vote(false)}){Text("Pass")};Button(enabled=!busy,onClick={vote(true)}){Text("Save")};}
-            }else if(!busy){Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text("Try again")};if(index>0)TextButton(onClick={index--;page?.looks?.getOrNull(index)?.let{saved.remove(it.id)}}){Text("Undo last choice")}}
+            }else if(busy || paging){GuestLoadingCard(showDetails=true)}else{Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text("Try again")};if(index>0)TextButton(onClick={index--;page?.looks?.getOrNull(index)?.let{saved.remove(it.id)}}){Text("Undo last choice")}}
             if(status.isNotBlank()&&current!=null)Text(status)
-            if(!busy&&page?.cursor!=null)TextButton(onClick={load(true)}){Text("More looks")}
+            if(!busy&&!paging&&page?.cursor!=null&&current!=null)TextButton(onClick={load(true)}){Text("More looks")}
             Text("Live retailer listings · verify price and availability at checkout.",fontSize=11.sp)
             TextButton(onClick=onSamples){Text("Explore sample collection")}
+        }
+    }
+}
+
+// Indeterminate by design: no fake progress percentages for a retailer request.
+@Composable private fun GuestLoadingBar(label:String){
+    Column(Modifier.fillMaxWidth().semantics{contentDescription=label},verticalArrangement=Arrangement.spacedBy(6.dp)){
+        LinearProgressIndicator(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(8.dp)),
+            color=MaterialTheme.colorScheme.primary,trackColor=MaterialTheme.colorScheme.secondaryContainer)
+        Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+@Composable private fun GuestLoadingCard(showDetails:Boolean){
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Box(Modifier.fillMaxWidth().aspectRatio(4f/5f).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment=Alignment.Center){
+            if(!showDetails)CircularProgressIndicator(Modifier.size(28.dp),strokeWidth=2.dp)
+        }
+        if(showDetails){
+            Box(Modifier.fillMaxWidth(.68f).height(22.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+            Box(Modifier.fillMaxWidth(.42f).height(15.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+            Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.secondaryContainer))
         }
     }
 }

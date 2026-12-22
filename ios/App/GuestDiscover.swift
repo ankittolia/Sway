@@ -26,14 +26,16 @@ private func safeGuestURL(_ raw:String?)->URL? {
 private final class NoGuestRedirect:NSObject,URLSessionTaskDelegate {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void){completionHandler(nil)}
 }
-private func guestBytes(_ request:URLRequest,limit:Int,image:Bool=false) async throws -> Data {
+// Reuse a single ephemeral session for connection pooling, without cookies or disk cache.
+private let guestSession:URLSession = {
     let config=URLSessionConfiguration.ephemeral
     config.httpShouldSetCookies=false;config.httpCookieStorage=nil;config.urlCache=nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    config.timeoutIntervalForRequest=request.timeoutInterval;config.timeoutIntervalForResource=request.timeoutInterval
-    let session=URLSession(configuration:config,delegate:NoGuestRedirect(),delegateQueue:nil)
-    defer{session.invalidateAndCancel()}
-    let (stream,response)=try await session.bytes(for:request)
+    config.timeoutIntervalForRequest=25;config.timeoutIntervalForResource=30
+    return URLSession(configuration:config,delegate:NoGuestRedirect(),delegateQueue:nil)
+}()
+private func guestBytes(_ request:URLRequest,limit:Int,image:Bool=false) async throws -> Data {
+    let (stream,response)=try await guestSession.bytes(for:request)
     guard let http=response as? HTTPURLResponse else{throw GuestFailure(message:"Unexpected response.")}
     switch http.statusCode {
     case 200: break
@@ -46,6 +48,7 @@ private func guestBytes(_ request:URLRequest,limit:Int,image:Bool=false) async t
     if image, !["image/jpeg","image/png","image/webp"].contains(response.mimeType ?? ""){throw GuestFailure(message:"Unexpected image format.")}
     guard response.expectedContentLength <= Int64(limit) else{throw GuestFailure(message:"Response too large.")}
     var data=Data()
+    if response.expectedContentLength>0{data.reserveCapacity(Int(response.expectedContentLength))}
     for try await byte in stream { if data.count>=limit{throw GuestFailure(message:"Response too large.")};data.append(byte) }
     return data
 }
@@ -77,6 +80,17 @@ private func guestPage(params:[String:String]) async throws -> GuestPage{
     return GuestPage(looks:looks,cursor:root["next_cursor"] as? String)
 }
 
+private func guestDisplayURL(_ original:URL)->URL{
+    guard var c=URLComponents(url:original,resolvingAgainstBaseURL:false),c.host=="cdn.shopify.com",c.fragment==nil else{return original}
+    let items=c.queryItems ?? []
+    guard !items.contains(where:{["width","height","signature","token"].contains($0.name)}) else{return original}
+    c.queryItems=items+[URLQueryItem(name:"width",value:"1080")]
+    return c.url ?? original
+}
+private func loadGuestPhoto(_ url:URL) async -> UIImage? {
+    guard url.host=="cdn.shopify.com",let data=try? await guestBytes(URLRequest(url:guestDisplayURL(url),timeoutInterval:12),limit:8_000_000,image:true),!Task.isCancelled else{return nil}
+    return guestThumbnail(data)
+}
 struct GuestDiscover:View {
     let onSamples:()->Void
     @State private var query=""
@@ -90,6 +104,8 @@ struct GuestDiscover:View {
     @State private var index=0
     @State private var applied:[String:String]=[:]
     @State private var busy=false
+    @State private var paging=false
+    @State private var attemptedCursor:String?
     @State private var status=""
     @State private var retailers:[String:String]=[:]
     @State private var saved:[String:GuestLook]=[:]
@@ -103,18 +119,18 @@ struct GuestDiscover:View {
     private var look:GuestLook? {guard let page,page.looks.indices.contains(index) else{return nil};return page.looks[index]}
     private var photoURLs:[URL] {guard let page else{return []};return Array(page.looks.dropFirst(index).prefix(3).compactMap(\.image))}
     private func search(next:Bool=false){
-        guard !busy else{return}
+        guard !busy, !(next && paging) else{return}
         var params:[String:String]
-        if next{guard let cursor=page?.cursor else{return};params=applied;params["cursor"]=cursor}
+        if next{guard let cursor=page?.cursor else{return};params=applied;params["cursor"]=cursor;attemptedCursor=cursor}
         else{
             let dollars=Int(budget)
             if !budget.isEmpty && !(dollars.map{(1...99999).contains($0)} ?? false){status="Enter a valid whole-dollar budget.";return}
             params=["q":String(query.prefix(120)),"category":category,"shop":shop,"size":String(size.prefix(40)),"color":String(color.prefix(40)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
-            page=nil;index=0;photos=[:];unavailable=[]
+            page=nil;index=0;photos=[:];unavailable=[];attemptedCursor=nil
         }
-        work?.cancel();generation=UUID();let id=generation;busy=true;status=""
+        work?.cancel();generation=UUID();let id=generation;busy = !next;paging=next;status=""
         work=Task{@MainActor in
-            defer{if generation==id{busy=false}}
+            defer{if generation==id{busy=false;paging=false}}
             do{
                 let value=try await guestPage(params:params)
                 guard !Task.isCancelled,generation==id else{return}
@@ -134,7 +150,7 @@ struct GuestDiscover:View {
         guard !busy,let look else{return}
         if keep && (saved.count<100 || saved[look.id] != nil){saved[look.id]=look}
         offset = .zero;index+=1;UIImpactFeedbackGenerator(style:.soft).impactOccurred()
-        if index >= (page?.looks.count ?? 0),page?.cursor != nil{search(next:true)}
+        if (page?.looks.count ?? 0)-index <= 3,let cursor=page?.cursor,cursor != attemptedCursor{search(next:true)}
     }
     var body:some View {
         ScrollView{
@@ -152,14 +168,16 @@ struct GuestDiscover:View {
                     if !retailers.isEmpty{
                         ScrollView(.horizontal,showsIndicators:false){HStack{chip("All retailers",selected:shop.isEmpty){shop="";search()};ForEach(retailers.keys.sorted{(retailers[$0] ?? $0)<(retailers[$1] ?? $1)},id:\.self){domain in chip(retailers[domain] ?? domain,selected:shop==domain){shop=domain;search()}}}}
                     }
-                    if busy{ProgressView().frame(maxWidth:.infinity)}
+                    if busy || paging{GuestLoadingBar(label:paging && look != nil ? "Finding more looks…":"Finding your next looks…")}
                     if let look{
                         VStack(alignment:.leading,spacing:10){
                             ZStack{
                                 Color.secondary.opacity(0.1)
-                                if let url=look.image,let photo=photos[url]{Image(uiImage:photo).resizable().scaledToFit()}
-                                else{Text(look.image.map{unavailable.contains($0) ? "Retailer photo unavailable":"Loading photo…"} ?? "Retailer photo unavailable").font(.caption).foregroundStyle(.secondary)}
+                                if let url=look.image,let photo=photos[url]{Image(uiImage:photo).resizable().scaledToFit().transition(.opacity)}
+                                else if let url=look.image,!unavailable.contains(url){ProgressView().tint(.accentColor).accessibilityLabel("Loading retailer photo")}
+                                else{Text("Retailer photo unavailable").font(.caption).foregroundStyle(.secondary)}
                             }.aspectRatio(4.0/5.0,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:20))
+                            .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:look.image.map{photos[$0] != nil} ?? false)
                             .offset(reduceMotion ? .zero:offset).rotationEffect(.degrees(reduceMotion ? 0:Double(offset.width/45)))
                             .gesture(DragGesture(minimumDistance:25).onChanged{v in if !busy{offset=v.translation}}.onEnded{v in
                                 if v.translation.height < -100 && abs(v.translation.height)>abs(v.translation.width){vote(true)}else if v.translation.width>90{vote(true)}else if v.translation.width < -90{vote(false)}
@@ -170,13 +188,15 @@ struct GuestDiscover:View {
                             Link(destination:look.link){Text("Shop at retailer").frame(maxWidth:.infinity,minHeight:34)}.buttonStyle(.borderedProminent)
                         }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24))
                         HStack{Button("Undo"){if index>0{index-=1;if let look{saved.removeValue(forKey:look.id)}}}.disabled(index==0);Spacer();Button("Pass"){vote(false)};Button("Save"){vote(true)}.buttonStyle(.borderedProminent)}.disabled(busy)
-                    }else if !busy {
+                    }else if busy || paging {
+                        GuestLoadingCard()
+                    }else {
                         Text(status.isEmpty ? "No matching looks":status)
                         Button("Try again"){search(next:page?.cursor != nil)}.buttonStyle(.borderedProminent)
                         if index>0{Button("Undo last choice"){index-=1;if let look{saved.removeValue(forKey:look.id)}}}
                     }
                     if !status.isEmpty && look != nil{Text(status).font(.subheadline)}
-                    if !busy && page?.cursor != nil{Button("More looks"){search(next:true)}.buttonStyle(.bordered)}
+                    if !busy && !paging && page?.cursor != nil && look != nil{Button("More looks"){search(next:true)}.buttonStyle(.bordered)}
                     Text("Live retailer listings · verify price and availability at checkout.").font(.caption).foregroundStyle(.secondary)
                     Button("Explore sample collection",action:onSamples)
                 }
@@ -186,19 +206,23 @@ struct GuestDiscover:View {
             if page==nil && !busy{search()}
             while !Task.isCancelled{
                 do{try await Task.sleep(for:.seconds(300))}catch{return}
-                generation=UUID();work?.cancel();busy=false;saved=[:];retailers=[:];page=nil;index=0;photos=[:];unavailable=[];showSaved=false;search()
+                generation=UUID();work?.cancel();busy=false;paging=false;saved=[:];retailers=[:];page=nil;index=0;photos=[:];unavailable=[];showSaved=false;search()
             }
         }
         .task(id:photoURLs){
             let urls=photoURLs
             photos=photos.filter{urls.contains($0.key)}
             unavailable=unavailable.intersection(urls)
-            for url in urls where photos[url]==nil && !unavailable.contains(url){
-                if url.host=="cdn.shopify.com",let data=try? await guestBytes(URLRequest(url:url,timeoutInterval:20),limit:8_000_000,image:true),!Task.isCancelled,let photo=guestThumbnail(data){photos[url]=photo}
-                else if !Task.isCancelled{unavailable.insert(url)}
+            let missing=Set(urls.filter{photos[$0]==nil && !unavailable.contains($0)})
+            await withTaskGroup(of:(URL,UIImage?).self){group in
+                for url in missing{group.addTask{(url,await loadGuestPhoto(url))}}
+                for await (url,photo) in group{
+                    guard !Task.isCancelled else{group.cancelAll();return}
+                    if let photo{photos[url]=photo}else{unavailable.insert(url)}
+                }
             }
         }
-        .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;page=nil;index=0;photos=[:];unavailable=[];saved=[:];retailers=[:];showSaved=false}
+        .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];saved=[:];retailers=[:];showSaved=false}
         .sheet(isPresented:$filters){
             VStack(alignment:.leading,spacing:16){
                 Text("Refine your looks").font(.title2.weight(.semibold))
@@ -209,5 +233,38 @@ struct GuestDiscover:View {
     }
     private func chip(_ title:String,selected:Bool,action:@escaping ()->Void)->some View{
         Button(action:action){Text(title).padding(.horizontal,14).frame(minHeight:44).background(selected ? Color.accentColor.opacity(0.23):Color.secondary.opacity(0.10),in:Capsule())}.buttonStyle(.plain).disabled(busy).accessibilityAddTraits(selected ? .isSelected:[])
+    }
+}
+
+// A native indeterminate sweep; no invented percentages, with a reduced-motion alternative.
+private struct GuestLoadingBar:View{
+    let label:String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var moving=false
+    var body:some View{
+        VStack(alignment:.leading,spacing:6){
+            GeometryReader{geo in
+                ZStack(alignment:.leading){
+                    Capsule().fill(Color.accentColor.opacity(0.15))
+                    Capsule().fill(LinearGradient(colors:[Color.accentColor.opacity(0.35),Color.accentColor],startPoint:.leading,endPoint:.trailing))
+                        .frame(width:geo.size.width*0.35)
+                        .offset(x:reduceMotion ? 0 : moving ? geo.size.width : -geo.size.width*0.35)
+                }.clipShape(Capsule())
+            }.frame(height:5)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children:.ignore).accessibilityLabel(label)
+        .onAppear{if !reduceMotion{withAnimation(.linear(duration:1.15).repeatForever(autoreverses:false)){moving=true}}}
+        .onDisappear{moving=false}
+    }
+}
+private struct GuestLoadingCard:View{
+    var body:some View{
+        VStack(alignment:.leading,spacing:10){
+            RoundedRectangle(cornerRadius:20).fill(Color.secondary.opacity(0.12)).aspectRatio(4.0/5.0,contentMode:.fit)
+            RoundedRectangle(cornerRadius:8).fill(Color.secondary.opacity(0.12)).frame(width:200,height:22)
+            RoundedRectangle(cornerRadius:8).fill(Color.secondary.opacity(0.12)).frame(width:128,height:15)
+            Capsule().fill(Color.accentColor.opacity(0.13)).frame(height:48)
+        }.accessibilityHidden(true)
     }
 }
