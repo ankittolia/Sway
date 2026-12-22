@@ -99,16 +99,16 @@ private func retailRender(token:String,item:String,person:Data) async throws -> 
 private struct RetailImage:View {
     let look:RetailLook
     @State private var image:UIImage?
-    @State private var loading=false
+    @State private var loading=true
     var body:some View {
         ZStack{
             Color.secondary.opacity(0.1)
             if let image{Image(uiImage:image).resizable().scaledToFit()}
-            else if loading{ProgressView()}
+            else if loading{Text("Loading photo…").font(.caption).foregroundStyle(.secondary)}
             else{Text("Retailer image unavailable").foregroundStyle(.secondary)}
         }.clipShape(RoundedRectangle(cornerRadius:18))
             .task(id:look.image){
-                image=nil
+                image=nil;loading=false
                 guard let url=look.image,url.host=="cdn.shopify.com" else{return}
                 loading=true;defer{if !Task.isCancelled{loading=false}}
                 if let bytes=try? await retailBytes(URLRequest(url:url,timeoutInterval:20),limit:8_000_000,image:true),!Task.isCancelled{image=retailThumbnail(bytes)}
@@ -125,6 +125,8 @@ struct RetailerDiscover:View {
     @State private var size=""
     @State private var budget=""
     @State private var filters=false
+    @State private var cardOffset=CGSize.zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page:RetailPage?
     @State private var applied:[String:String]=[:]
     @State private var index=0
@@ -163,7 +165,7 @@ struct RetailerDiscover:View {
             catch{if !Task.isCancelled,generation==id{status=(error as? RetailFailure)?.message ?? "Catalog unavailable. Try again."}}
         }
     }
-    private func vote(_ keep:Bool,love:Bool=false){guard !busy,let look else{return};if keep{saved.insert(look.id)};if love{loved.insert(look.id)};index+=1;UIImpactFeedbackGenerator(style:.soft).impactOccurred()}
+    private func vote(_ keep:Bool,love:Bool=false){guard !busy,let look else{return};if keep{saved.insert(look.id)};if love{loved.insert(look.id)};cardOffset = .zero;index+=1;UIImpactFeedbackGenerator(style:.soft).impactOccurred()}
     private func undo(){if index>0{index-=1;if let look{saved.remove(look.id);loved.remove(look.id)}}}
     private func openMirror(_ look:RetailLook){guard let id=look.tryId else{return};selected=look;result=cache[id];status="";if result==nil{generate(look)}}
     private func generate(_ look:RetailLook){
@@ -185,6 +187,17 @@ struct RetailerDiscover:View {
                 if !status.isEmpty{Text(status).font(.subheadline)}
                 Text("Listings, sample and results are in memory only. Leaving this screen clears the developer session.").font(.caption).foregroundStyle(.secondary)
             }
+        }.sheet(isPresented:$filters) {
+            ScrollView {
+                VStack(alignment:.leading,spacing:16) {
+                    Text("Refine your search").font(.title2.weight(.semibold))
+                    TextField("Retailer domain",text:$retailer).textInputAutocapitalization(.never)
+                    TextField("Size",text:$size)
+                    TextField("Color",text:$color)
+                    TextField("Maximum USD",text:$budget).keyboardType(.numberPad)
+                    Button("Done"){filters=false}.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
+                }.textFieldStyle(.roundedBorder).padding(24)
+            }.presentationDetents([.medium,.large]).presentationDragIndicator(.visible)
         }.onDisappear{clearPage();clearPhoto();token=""}
         .task(id:expiry){guard page != nil else{return};do{try await Task.sleep(for:.seconds(300));clearPage();status="Listings expired. Search again."}catch{}}
         .task(id:picker){
@@ -203,15 +216,10 @@ struct RetailerDiscover:View {
             Text("Developer preview · live Shopify listings").font(.caption).foregroundStyle(.secondary)
             SecureField("Developer access code",text:$token).textFieldStyle(.roundedBorder).disabled(busy)
                 .onChange(of:token){_,_ in clearPage();clearPhoto();status=""}
-            TextField("Find your next look",text:$query).textFieldStyle(.roundedBorder).disabled(busy)
-            ScrollView(.horizontal,showsIndicators:false){HStack{ForEach(retailCategories,id:\.self){c in Button(c.capitalized){category=c}.buttonStyle(.bordered).tint(category==c ? .green:.secondary).disabled(busy)}}}
-            Button(filters ? "Hide filters":"Retailer, size, color & budget"){filters.toggle()}
-            if filters{
-                TextField("Retailer domain",text:$retailer).textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).disabled(busy)
-                HStack{TextField("Size",text:$size);TextField("Color",text:$color)}.textFieldStyle(.roundedBorder).disabled(busy)
-                TextField("Maximum USD",text:$budget).keyboardType(.numberPad).textFieldStyle(.roundedBorder).disabled(busy)
-            }
-            Button("Find looks"){search()}.buttonStyle(.borderedProminent).disabled(busy || !validRetailToken(token))
+            HStack { Image(systemName:"magnifyingglass");TextField("Find your next look",text:$query).submitLabel(.search).onSubmit{search()} }.padding(14).background(.secondary.opacity(0.12),in:Capsule()).disabled(busy)
+            ScrollView(.horizontal,showsIndicators:false){HStack{ForEach(retailCategories,id:\.self){c in Button { category=c } label: { Text(c.capitalized).padding(.horizontal,15).frame(minHeight:44).background(category==c ? Color.accentColor.opacity(0.23):Color.secondary.opacity(0.10),in:Capsule()) }.buttonStyle(.plain).accessibilityAddTraits(category==c ? .isSelected:[]).disabled(busy)}}}
+            Button { filters=true } label: { Label("Filters · retailer, size, color & budget",systemImage:"slider.horizontal.3") }.buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(busy)
+            Button { search() } label: { Text("Find looks").frame(maxWidth:.infinity,minHeight:32) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(busy || !validRetailToken(token))
             if let page,!page.looks.isEmpty{
                 ScrollView(.horizontal,showsIndicators:false){HStack{ForEach(Array(Set(page.looks.map(\.domain))).sorted(),id:\.self){domain in Button(domain){retailer=domain;search()}.buttonStyle(.bordered).disabled(busy)}}}
                 Button("Saved this page · \(saved.count)"){showSaved.toggle()}
@@ -219,9 +227,14 @@ struct RetailerDiscover:View {
             }
             if let look{
                 VStack(alignment:.leading,spacing:10){
-                    RetailImage(look:look).frame(height:280).gesture(DragGesture(minimumDistance:25).onEnded{v in if v.translation.height < -100 && abs(v.translation.height)>abs(v.translation.width){vote(true,love:true)}else if v.translation.width>90{vote(true)}else if v.translation.width < -90{vote(false)}})
+                    RetailImage(look:look).aspectRatio(4.0/5.0,contentMode:.fit)
+                        .offset(reduceMotion ? .zero : cardOffset).rotationEffect(.degrees(reduceMotion ? 0:Double(cardOffset.width/45)))
+                        .gesture(DragGesture(minimumDistance:25).onChanged{v in if !busy{cardOffset=v.translation}}.onEnded{v in
+                            if v.translation.height < -100 && abs(v.translation.height)>abs(v.translation.width){vote(true,love:true)}else if v.translation.width>90{vote(true)}else if v.translation.width < -90{vote(false)}
+                            withAnimation(reduceMotion ? nil:.spring(response:0.3,dampingFraction:0.8)){cardOffset = .zero}
+                        })
                     Text(look.title).font(.system(size:27,design:.serif));Text(look.seller+" · "+look.price);Text(look.options).font(.caption)
-                    Button("Try on me"){openMirror(look)}.buttonStyle(.borderedProminent).tint(Color(red:0.40,green:0.23,blue:0.32)).disabled(busy || look.tryId==nil)
+                    Button("Try on me"){openMirror(look)}.buttonStyle(.borderedProminent) .buttonBorderShape(.capsule).disabled(busy || look.tryId==nil)
                     if look.tryId==nil{Text("Not yet approved for AI try-on.").font(.caption)}
                     Link("View at retailer",destination:look.link)
                 }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24))
