@@ -21,3 +21,6 @@ Domain tests and Swift parser can run on Linux; full Gradle/Xcode builds, genera
 
 ## Cloud try-on v0.4 (development)
 See [browser-only cloud setup](docs/CLOUD_TRY_ON.md) for the sample-only Hugging Face + Cloudflare integration. The older local-only status above describes Sprint 2; the Android debug cloud flow is not yet live-validated.
+
+## Modal private beta v0.5 (development)
+See [browser-only Modal and Supabase setup](docs/MODAL_BETA.md) for the opt-in sample-only beta, invite codes and quota guardrails. Deployment and actual GPU latency/cost are not yet validated.
