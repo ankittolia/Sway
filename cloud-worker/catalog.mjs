@@ -1,0 +1,102 @@
+// Read-only Shopify Global Catalog development adapter. No product persistence or AI image use.
+const TOKEN_URL='https://api.shopify.com/auth/access_token';
+const CATALOG_URL='https://catalog.shopify.com/api/ucp/mcp';
+const VERSION='2026-08-25';
+const PROFILE_URL='https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/.well-known/ucp';
+const ucp='https://ucp.dev/'+VERSION;
+const search='dev.ucp.shopping.catalog.search', lookup='dev.ucp.shopping.catalog.lookup';
+export const profile={ucp:{version:VERSION,services:{'dev.ucp.shopping':[{version:VERSION,spec:ucp+'/specification/overview',transport:'mcp',schema:ucp+'/services/shopping/mcp.openrpc.json'}]},capabilities:{
+  [search]:[{version:VERSION,spec:ucp+'/specification/catalog/search',schema:ucp+'/schemas/shopping/catalog_search.json'}],
+  [lookup]:[{version:VERSION,spec:ucp+'/specification/catalog/lookup',schema:ucp+'/schemas/shopping/catalog_lookup.json'}],
+  'dev.shopify.catalog.global':[{version:VERSION,spec:'https://shopify.dev/docs/agents/catalog/global-catalog',schema:'https://shopify.dev/ucp/schemas/'+VERSION+'/shopify_catalog_global.json',extends:[search,lookup]}]
+},payment_handlers:{}}};
+export const catalogConfigured=env=>env.SWAY_CATALOG_ENABLED==='true'&&!!env.SHOPIFY_CLIENT_ID&&!!env.SHOPIFY_CLIENT_SECRET&&typeof env.SWAY_DEV_TOKEN==='string'&&env.SWAY_DEV_TOKEN.length>=32;
+class CatalogError extends Error{constructor(status,message){super(message);this.status=status;}}
+const fail=(status,message)=>{throw new CatalogError(status,message);};
+const categories={all:'clothing and fashion accessories',jackets:'jackets',shirts:'shirts','t-shirts':'t-shirts',pants:'pants',hats:'hats',sunglasses:'sunglasses',shoes:'shoes',dresses:'dresses'};
+function parse(url){
+  const p=url.searchParams;
+  const allowed=new Set(['q','category','shop','color','size','max_price_cents','cursor','limit']);
+  for(const k of p.keys())if(!allowed.has(k)||p.getAll(k).length!==1)fail(400,'Invalid search parameter');
+  const q=(p.get('q')||'').trim(), category=p.get('category')||'all';
+  if(q.length>120||!Object.hasOwn(categories,category))fail(400,'Invalid search or category');
+  const query=[q,categories[category]].filter(Boolean).join(' ');
+  const filters={ships_to:{country:'US'},available:true};
+  const shop=p.get('shop');
+  if(shop){if(shop.length>253||!/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(shop))fail(400,'Invalid retailer domain');filters.shops=[shop.toLowerCase()];}
+  const attrs=[];
+  for(const [key,name] of [['color','Color'],['size','Size']]){
+    const val=p.get(key);if(val!==null){if(!val.trim()||val.length>40)fail(400,'Invalid '+key);attrs.push({name,values:[val.trim()]});}
+  }
+  if(attrs.length)filters.attributes=attrs;
+  const price=p.get('max_price_cents'); if(price!==null){if(!/^\d{1,7}$/.test(price)||Number(price)<1)fail(400,'Invalid maximum price');filters.price={max:Number(price)};}
+  const limit=p.get('limit')??'12';if(!/^\d{1,2}$/.test(limit)||Number(limit)<1||Number(limit)>20)fail(400,'Invalid page size');
+  const cursor=p.get('cursor');if(cursor!==null&&(!cursor||cursor.length>2048))fail(400,'Invalid cursor');
+  return {query,filters,context:{address_country:'US'},pagination:{limit:Number(limit),...(cursor?{cursor}:{})}};
+}
+async function responseJson(res,max){
+  if(!res.ok){await res.body?.cancel();fail(res.status===429?429:502,res.status===429?'Catalog busy. Try again later.':'Catalog provider unavailable.');}
+  if(!res.body)fail(502,'Empty catalog response');
+  const reader=res.body.getReader(), decoder=new TextDecoder();let size=0,body='';
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)fail(502,'Catalog response too large');body+=decoder.decode(value,{stream:true});}return JSON.parse(body+decoder.decode());}
+  finally{await reader.cancel().catch(()=>{});}
+}
+function safeUrl(s){try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&s.length<=4096?s:null;}catch{return null;}}
+const str=(v,max=300)=>typeof v==='string'&&v.length<=max?v:null;
+const money=v=>Number.isSafeInteger(v?.amount)&&v.amount>=0&&/^[A-Z]{3}$/.test(v.currency)?{amount:v.amount,currency:v.currency}:null;
+function image(media){return Array.isArray(media)?media.find(m=>m?.type==='image'&&safeUrl(m.url))?.url??null:null;}
+function normalize(result){
+  if(result?.ucp?.status!=='success'||!Array.isArray(result.products)||result.messages?.some?.(m=>['unrecoverable','error'].includes(m?.type)))fail(502,'Invalid catalog result');
+  const products=[];
+  for(const p of result.products.slice(0,20)){
+    if(!str(p?.id)||!str(p?.title)||!Array.isArray(p.variants))continue;
+    const offers=[];
+    for(const v of p.variants.slice(0,50)){
+      const url=safeUrl(v?.url), price=money(v?.price);
+      if(!url||!price||!str(v.id)||!str(v.seller?.name)||!str(v.seller?.domain))continue;
+      offers.push({id:v.id,title:str(v.title)||p.title,seller:{name:v.seller.name,domain:v.seller.domain},url,price,list_price:money(v.list_price),available:typeof v.availability?.available==='boolean'?v.availability.available:null,options:Array.isArray(v.options)?v.options.slice(0,20).filter(o=>str(o?.name,80)&&str(o?.label,120)).map(o=>({name:o.name,label:o.label})):[],image_url:image(v.media)});
+    }
+    if(offers.length)products.push({id:p.id,title:p.title,image_url:image(p.media),offers});
+  }
+  const cursor=result.pagination?.has_next_page===true?str(result.pagination.cursor,2048):null;
+  return {source:'shopify',products,next_cursor:cursor,partial:products.length!==result.products.length,try_on_allowed:false};
+}
+export function createCatalog(fetcher){
+  // Isolate-local token cache only; no catalog data cache or persistence.
+  let cached=null,pending=null,active=false,lastSearch=0;
+  async function token(env){
+    const same=x=>x?.id===env.SHOPIFY_CLIENT_ID&&x?.secret===env.SHOPIFY_CLIENT_SECRET;
+    if(same(cached)&&cached.until>Date.now())return cached.token;
+    if(same(pending))return pending.promise;
+    const entry={id:env.SHOPIFY_CLIENT_ID,secret:env.SHOPIFY_CLIENT_SECRET};
+    entry.promise=(async()=>{
+      const res=await fetcher(TOKEN_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_type:'client_credentials',client_id:entry.id,client_secret:entry.secret})});
+      const data=await responseJson(res,32_000);
+      if(!str(data.access_token,16000)||!data.access_token)fail(502,'Catalog authentication unavailable');
+      const seconds=Number(data.expires_in??3600);
+      if(Number.isFinite(seconds)&&seconds>60)cached={id:entry.id,secret:entry.secret,token:data.access_token,until:Date.now()+Math.min(seconds-60,3540)*1000};
+      return data.access_token;
+    })();
+    pending=entry;try{return await entry.promise;}finally{if(pending===entry)pending=null;}
+  }
+  return async (request,env,json,matches)=>{
+    if(!catalogConfigured(env))return json(503,{error:'Developer catalog is disabled'});
+    const auth=request.headers.get('authorization')||'';
+    if(auth.length>512||!await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN))return json(401,{error:'Unauthorized'});
+    let admitted=false;
+    try{
+      const url=new URL(request.url);if(url.search.length>4096)fail(400,'Query too long');
+      const catalog=parse(url);
+      // Best-effort isolate admission only. Production requires distributed per-tester quotas.
+      if(active||Date.now()-lastSearch<500)fail(429,'Catalog busy. Try again shortly.');
+      active=true;admitted=true;lastSearch=Date.now();
+      const accessToken=await token(env);
+      const res=await fetcher(CATALOG_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+accessToken},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE_URL}},catalog}}})});
+      if(res.status===401)cached=null;
+      const data=await responseJson(res,2_000_000);
+      if(data.jsonrpc!=='2.0'||data.id!==1||data.error||data.result?.isError)fail(502,'Catalog provider rejected search');
+      return json(200,normalize(data.result?.structuredContent));
+    }catch(e){return json(e instanceof CatalogError?e.status:502,{error:e instanceof CatalogError?e.message:'Catalog unavailable. Try again.'});}
+    finally{if(admitted)active=false;}
+  };
+}
