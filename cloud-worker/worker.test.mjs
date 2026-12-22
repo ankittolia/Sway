@@ -99,3 +99,48 @@ test('Remote pause and re-enable take effect without rebuilding the Worker',asyn
   assert.equal((await w.fetch(await request({auth:invite}),hfEnv)).status,429);
   assert.equal(gpuCalls,1);
 });
+
+
+const approvedEntry={id:'jacket-pilot',product_id:'p1',variant_id:'v1',seller_domain:'merchant.example',image_url:'https://cdn.shopify.com/s/files/1/2/jacket.jpg?v=1',category:'tops',photo_type:'flat-lay',permission_ref:'test-license-only',expires_at:'2099-01-01T00:00:00Z'};
+const pilotEnv={...env,SWAY_CATALOG_ENABLED:'true',SWAY_APPROVED_GARMENTS:JSON.stringify([approvedEntry])};
+async function catalogRequest({id='jacket-pilot',auth=token,consent='true',extra={}}={}){
+  const form=new FormData();form.set('person',jpeg);form.set('sample_consent',consent);form.set('catalog_item',id);
+  for(const [key,value] of Object.entries(extra))form.set(key,value);
+  const draft=new Request('https://sway.test/v1/try-on',{method:'POST',body:form});const body=await draft.arrayBuffer();
+  return new Request(draft.url,{method:'POST',headers:{'Content-Type':draft.headers.get('Content-Type'),'content-length':String(body.byteLength),authorization:'Bearer '+auth},body});
+}
+test('catalog try-on resolves exact approved JPEG server-side then invokes existing GPU provider',async()=>{
+  const model=provider();let calls=0;
+  const w=createWorker(async(url,init)=>{
+    calls++;if(calls===1){assert.equal(url,approvedEntry.image_url);assert.equal(init.redirect,'error');assert.equal(init.headers.Authorization,undefined);return new Response(await jpeg.arrayBuffer(),{headers:{'Content-Type':'image/jpeg'}});}
+    return model(url,init);
+  });
+  const res=await w.fetch(await catalogRequest(),pilotEnv);
+  assert.equal(res.status,200);assert.equal(calls,5);
+});
+test('catalog requests fail closed for unapproved, expired, arbitrary host, invalid consent and disabled configuration',async()=>{
+  let calls=0;const w=createWorker(()=>{calls++;return noCalls();});
+  for(const [options,settings,status] of [
+    [{id:'https://evil.test/a.jpg'},pilotEnv,403],
+    [{},env,403],
+    [{}, {...pilotEnv,SWAY_APPROVED_GARMENTS:JSON.stringify([{...approvedEntry,expires_at:'2000-01-01'}])},403],
+    [{}, {...pilotEnv,SWAY_APPROVED_GARMENTS:JSON.stringify([{...approvedEntry,image_url:'https://cdn.shopify.com.evil.test/s/files/a.jpg'}])},403],
+    [{}, {...pilotEnv,SWAY_APPROVED_GARMENTS:JSON.stringify([{...approvedEntry,permission_ref:''}])},403],
+    [{consent:'false'},pilotEnv,400],
+    [{auth:'wrong'},pilotEnv,401],
+    [{extra:{garment:jpeg}},pilotEnv,400],
+    [{extra:{category:'bottoms'}},pilotEnv,400],
+  ])assert.equal((await w.fetch(await catalogRequest(options),settings)).status,status);
+  assert.equal(calls,0);
+});
+test('non-JPEG, oversized and failed garment fetch never reach GPU',async()=>{
+  for(const response of [
+    new Response('not a jpeg',{headers:{'Content-Type':'image/jpeg'}}),
+    new Response('png',{headers:{'Content-Type':'image/png'}}),
+    new Response(new Uint8Array(2000001),{headers:{'Content-Type':'image/jpeg'}}),
+    new Response('',{status:302,headers:{Location:'https://evil.test/file'}}),
+  ]){
+    let calls=0;const res=await createWorker(async()=>{calls++;return response;}).fetch(await catalogRequest(),pilotEnv);
+    assert.equal(res.status,502);assert.equal(calls,1);
+  }
+});

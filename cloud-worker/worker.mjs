@@ -1,5 +1,6 @@
 import {createCatalog,catalogConfigured,profile} from './catalog.mjs';
 import {catalogPreview} from './catalog-preview.mjs';
+import {approvedGarments} from './approved-garments.mjs';
 // SWAY sample-only development gateway. Never log photos, tokens or upstream responses.
 const ORIGIN = 'https://fashn-ai-fashn-vton-1-5.hf.space';
 const API = ORIGIN + '/gradio_api';
@@ -24,6 +25,18 @@ async function boundedText(response,max=100_000){
   const reader=response.body.getReader();const decoder=new TextDecoder();let size=0,text='';
   try {for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)throw new GatewayError(502,'Oversized provider response');text+=decoder.decode(value,{stream:true});}return text+decoder.decode();}
   finally{await reader.cancel().catch(()=>{});}
+}
+async function fetchApprovedGarment(entry,fetcher){
+  const res=await fetcher(entry.image_url,{redirect:'error',signal:AbortSignal.timeout(12000),headers:{Accept:'image/jpeg'}});
+  if(!res.ok||!res.body||res.headers.get('Content-Type')?.split(';')[0]!=='image/jpeg'||Number(res.headers.get('Content-Length')||0)>MAX_IMAGE){
+    await res.body?.cancel();throw new GatewayError(502,'Approved garment photo is currently unavailable.');
+  }
+  const reader=res.body.getReader();let size=0;const parts=[];
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_IMAGE)throw new GatewayError(502,'Approved garment photo is too large.');parts.push(value);}}
+  finally{await reader.cancel().catch(()=>{});}
+  const file=new File(parts,'garment.jpg',{type:'image/jpeg'});
+  if(!await validPhoto(file))throw new GatewayError(502,'Approved garment photo is invalid.');
+  return file;
 }
 async function gradio(person,garment,category,photoType,env,fetcher){
   const signal=AbortSignal.timeout(180_000);
@@ -108,8 +121,16 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
     try {for(;;){const {done,value}=await reader.read();if(done)break;count+=value.byteLength;if(count>MAX_BODY)throw new GatewayError(413,'Request too large');parts.push(value);}}
     finally{await reader.cancel().catch(()=>{});}
     const form=await new Response(new Blob(parts),{headers:{'content-type':request.headers.get('content-type')}}).formData();
-    const person=form.get('person'),garment=form.get('garment'),category=form.get('category'),type=form.get('photo_type');
+    const person=form.get('person');let garment=form.get('garment'),category=form.get('category'),type=form.get('photo_type');
+    const catalogId=form.get('catalog_item');
     if(form.get('sample_consent')!=='true')return json(400,{error:'Sample-image consent required'});
+    if(catalogId!==null){
+      if(useInvite||typeof catalogId!=='string'||form.has('garment')||form.has('category')||form.has('photo_type')||form.getAll('catalog_item').length!==1)return json(400,{error:'Invalid catalog try-on request'});
+      const entry=approvedGarments(env).find(e=>e.id===catalogId);
+      if(!entry)return json(403,{error:'This garment is not approved for try-on'});
+      if(!await validPhoto(person))return json(400,{error:'Use a JPEG sample up to 2 MB'});
+      garment=await fetchApprovedGarment(entry,fetcher);category=entry.category;type=entry.photo_type;
+    }
     if(!['tops','bottoms','one-pieces'].includes(category)||!['flat-lay','model'].includes(type))return json(400,{error:'Select a garment category and photo type'});
     if(!await validPhoto(person)||!await validPhoto(garment))return json(400,{error:'Use JPEG photos up to 2 MB each'});
     if(useInvite){await reserveInvite(auth.slice(7),env,fetcher);return await dedicatedPreview(person,garment,category,type,env,fetcher);}
@@ -117,5 +138,6 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
   }catch(e){return json(e instanceof GatewayError?e.status:502,{error:e instanceof GatewayError?e.message:'Try-on unavailable. Please try later.'});}
 }};}
 export default createWorker();
+
 
 

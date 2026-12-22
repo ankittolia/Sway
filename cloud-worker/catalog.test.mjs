@@ -131,3 +131,14 @@ test('developer Discover shell has a strict CSP, requests no upstream and expose
   assert.doesNotThrow(()=>new Function(js));
   assert.ok(js.includes('/\\s/.test(token)'));
 });
+
+test('only exact authorized seller, product, variant and image expose try-on ID; permission reference stays server-side',async()=>{
+  const fixture=structuredClone(sample);const p=fixture.result.structuredContent.products[0];
+  p.media[0].url='https://cdn.shopify.com/s/files/1/2/jacket.jpg?v=1';
+  const entry={id:'approved-jacket',product_id:p.id,variant_id:p.variants[0].id,seller_domain:p.variants[0].seller.domain,image_url:p.media[0].url,category:'tops',photo_type:'flat-lay',permission_ref:'test-permission',expires_at:'2099-01-01T00:00:00Z'};
+  for(const [override,expected] of [[{},true],[{seller_domain:'other.example'},false],[{product_id:'wrong'},false],[{variant_id:'wrong'},false],[{image_url:p.media[0].url+'2'},false]]){
+    const w=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(fixture));
+    const res=await w.fetch(req(),{...config,SWAY_SAMPLE_ONLY:'true',HF_TOKEN:'hf_test',SWAY_APPROVED_GARMENTS:JSON.stringify([{...entry,...override}])});
+    const body=await res.json();assert.equal(body.try_on_allowed,expected);assert.equal(body.products[0].offers[0].try_on_id,expected?'approved-jacket':undefined);assert.ok(!JSON.stringify(body).includes('test-permission'));
+  }
+});
