@@ -1,69 +1,370 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package mirror.android
 
 import android.os.Bundle
 import android.content.Context
-import android.net.Uri
 import android.graphics.ImageDecoder
 import android.os.Build
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.ImageBitmap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import mirror.Session
 import mirror.Vote
+import mirror.Product
+
+private val ink = Color(0xFF111311)
+private val lime = Color(0xFFDCE7C5)
+private val ivory = Color(0xFFF5F2EA)
+private val feeds = listOf("For You", "Trending", "New", "Deals")
+private val destinations = listOf("Discover", "Stylist", "Mirror", "Closet", "You")
 
 class MainActivity : ComponentActivity() {
- override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { MaterialTheme(colorScheme = lightColorScheme(primary=Color(0xFF293D32), background=Color(0xFFF5F2EA))) { Discover() } } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { Sway() }
+    }
 }
-@Composable fun Discover() {
- val context = LocalContext.current
- val prefs = remember { context.getSharedPreferences("sway_discovery", Context.MODE_PRIVATE) }
- val session = remember { Session().apply { restore(prefs.getString("snapshot", "") ?: "") } };
- var category by remember { mutableStateOf(session.category) }; var budget by remember { mutableFloatStateOf(session.budgetCents / 100f) }
- var profile by remember { mutableStateOf(false) }; var photo by remember { mutableStateOf<Uri?>(null) }; var preview by remember { mutableStateOf<ImageBitmap?>(null) }
- var photoError by remember { mutableStateOf(false) }
- val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if(it != null) photo = it }
- LaunchedEffect(photo) { preview = null; photoError = false; val uri = photo ?: return@LaunchedEffect; val bitmap = withContext(Dispatchers.IO) { runCatching { if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ -> val sample = (maxOf(info.size.width, info.size.height) / 1000).coerceAtLeast(1); decoder.setTargetSampleSize(sample); decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }.asImageBitmap() else null }.getOrNull() }; preview = bitmap; photoError = bitmap == null }
-  var revision by remember { mutableIntStateOf(0) }; var saved by remember { mutableStateOf(false) }
- var dx by remember { mutableFloatStateOf(0f) }; var dy by remember { mutableFloatStateOf(0f) }
- val product = remember(revision) { session.current() }; val count = remember(revision) { session.savedCount() }
- fun refresh() { prefs.edit().putString("snapshot", session.snapshot()).apply(); revision++ }
- fun vote(v: Vote) { session.vote(v); refresh(); dx=0f; dy=0f }
- Scaffold(containerColor=Color(0xFFF5F2EA)) { padding -> Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), verticalArrangement=Arrangement.spacedBy(16.dp)) {
- Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween, verticalAlignment=Alignment.CenterVertically) { Text("sway.", fontFamily=FontFamily.Serif,fontSize=44.sp); TextButton(onClick={saved=!saved}) { Text(if(saved) "Discover" else "Saved $count") } }
- Text(if(saved) "YOUR COLLECTION" else "THE DAILY EDIT", letterSpacing=3.sp)
- TextButton(onClick={profile=true}) { Text("Your fitting profile") }
- if(profile) { AlertDialog(onDismissRequest={profile=false}, title={Text("Your fitting profile")}, text={Column { preview?.let { Image(it, contentDescription="Selected body photo", modifier=Modifier.fillMaxWidth().height(220.dp), contentScale=ContentScale.Fit) }; Text("Preview only. No photo upload."); if(photoError) Text("Photo unavailable on this device."); TextButton(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}) { Text("Choose full-body photo") }; TextButton(onClick={photo=null;preview=null}) { Text("Remove photo") }; TextButton(onClick={session.reset();category=session.category;budget=session.budgetCents/100f;refresh()}) { Text("Reset saved preferences") } }}, confirmButton={TextButton(onClick={profile=false}){Text("Done")}}) }
- if(!saved) { Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) { listOf("All","Jackets","Shirts","Pants").forEach { c -> FilterChip(selected=category==c,onClick={category=c;session.updateCategory(c);refresh()},label={Text(c)}) } }; Text("Budget $${budget.toInt()}"); Slider(value=budget,onValueChange={budget=it;session.updateBudget((it*100).toInt());refresh()},valueRange=25f..250f,steps=44) }
- if(saved) { Text(remember(revision){session.savedTitles()}.ifBlank { "Your saved looks appear here." }) }
- else if(product != null) {
- Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationX=dx; translationY=dy; rotationZ=dx/25f }.background(Color(0xFFD6D4C4), RoundedCornerShape(28.dp)).pointerInput(product.id) { detectDragGestures(onDragCancel={dx=0f;dy=0f},onDragEnd={ when { dy < -120 && kotlin.math.abs(dy)>kotlin.math.abs(dx) -> vote(Vote.LOVE); dx>120 -> vote(Vote.LIKE); dx< -120 -> vote(Vote.PASS); else -> { dx=0f;dy=0f } } }) { change, amount -> change.consume(); dx+=amount.x; dy+=amount.y } }, contentAlignment=Alignment.Center) { Text("SAMPLE LOOK",letterSpacing=4.sp) }
- Text(product.title, fontFamily=FontFamily.Serif,fontSize=30.sp); Text("Illustrative catalog · ${product.cents/100.0} USD")
- Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceEvenly) { OutlinedButton(onClick={vote(Vote.PASS)}){Text("Pass")}; OutlinedButton(onClick={vote(Vote.LOVE)}){Text("Love")}; Button(onClick={vote(Vote.LIKE)}){Text("Save")} }
- } else { Text("Your edit is complete",fontSize=28.sp); Text("Explore saved looks or undo your last choice.") }
- TextButton(onClick={session.undo();refresh()}){Text("Undo last swipe")}
- Text("Prototype · no live catalog or AI rendering", style=MaterialTheme.typography.labelSmall)
- } }
+
+@Composable private fun Sway() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("sway_discovery", Context.MODE_PRIVATE) }
+    val session = remember { Session().apply { restore(prefs.getString("snapshot", "") ?: "") } }
+    var revision by remember { mutableIntStateOf(0) }
+    var destination by remember { mutableStateOf("Discover") }
+    var feed by remember { mutableStateOf("For You") }
+    var light by remember { mutableStateOf(prefs.getBoolean("light", false)) }
+    var category by remember { mutableStateOf(session.category) }
+    var budget by remember { mutableFloatStateOf(session.budgetCents / 100f) }
+    var query by remember { mutableStateOf("") }
+    var filters by remember { mutableStateOf(false) }
+    var tryProduct by remember { mutableStateOf<Product?>(null) }
+    var photo by remember { mutableStateOf<Uri?>(null) }
+    var preview by remember { mutableStateOf<ImageBitmap?>(null) }
+    var photoError by remember { mutableStateOf(false) }
+    var garmentUri by remember { mutableStateOf<Uri?>(null) }
+    var garmentPreview by remember { mutableStateOf<ImageBitmap?>(null) }
+    var garmentError by remember { mutableStateOf(false) }
+    var resultImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var generationError by remember { mutableStateOf<String?>(null) }
+    var generating by remember { mutableStateOf(false) }
+    var consent by remember { mutableStateOf(false) }
+    var devToken by remember { mutableStateOf("") }
+    var tryCategory by remember { mutableStateOf("tops") }
+    var photoType by remember { mutableStateOf("flat-lay") }
+    var comparison by remember { mutableStateOf("After") }
+    val scope=rememberCoroutineScope()
+    val garmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){if(it!=null)garmentUri=it}
+    LaunchedEffect(garmentUri){
+        garmentPreview=null;garmentError=false;resultImage=null;consent=false
+        val uri=garmentUri ?: return@LaunchedEffect
+        val decoded=withContext(Dispatchers.IO){
+            runCatching{
+                if(Build.VERSION.SDK_INT>=28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,uri)){decoder,info,_->
+                    decoder.setTargetSampleSize((maxOf(info.size.width,info.size.height)/1000).coerceAtLeast(1))
+                    decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+                }.asImageBitmap() else null
+            }.getOrNull()
+        }
+        garmentPreview=decoded;garmentError=decoded==null
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) photo = it }
+    LaunchedEffect(photo) {
+        preview = null; photoError = false; resultImage=null; consent=false
+        val uri = photo ?: return@LaunchedEffect
+        val image = withContext(Dispatchers.IO) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                    decoder.setTargetSampleSize((maxOf(info.size.width, info.size.height) / 1000).coerceAtLeast(1))
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }.asImageBitmap() else null
+            }.getOrNull()
+        }
+        preview = image; photoError = image == null
+    }
+    fun refresh() { prefs.edit().putString("snapshot", session.snapshot()).apply(); revision++ }
+    val product = remember(revision, feed, query) { session.currentFor(feed, query) }
+    val saved = remember(revision) { session.saved() }
+    val haptic = LocalHapticFeedback.current
+    val bg = if (light) ivory else ink
+    val panel = if (light) Color(0xFFE5E1D6) else Color(0xFF252925)
+    val fg = if (light) ink else ivory
+    val accent = if (light) Color(0xFF314D39) else lime
+    val onAccent = if (light) Color.White else ink
+    MaterialTheme(colorScheme = if (light) lightColorScheme(primary=accent,onPrimary=onAccent,background=bg,surface=panel,onSurface=fg,secondaryContainer=panel,onSecondaryContainer=fg) else darkColorScheme(primary=accent,onPrimary=onAccent,background=bg,surface=panel,onSurface=fg,secondaryContainer=panel,onSecondaryContainer=fg)) {
+        Scaffold(containerColor=bg, bottomBar={
+            Surface(shape=RoundedCornerShape(28.dp),color=panel,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp)) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=5.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    destinations.forEachIndexed { i,name ->
+                        val chosen=destination==name
+                        val fill by androidx.compose.animation.animateColorAsState(if(chosen) accent else Color.Transparent,label="nav")
+                        Column(Modifier.weight(1f).heightIn(min=48.dp).clip(RoundedCornerShape(18.dp)).background(fill).clickable(enabled=!generating,role=Role.Tab){destination=name}.semantics{selected=chosen}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            SwayIcon(listOf("discover","spark","mirror","heart","person")[i],if(chosen) onAccent else fg,Modifier.size(22.dp))
+                            Text(name,fontSize=10.sp,color=if(chosen) onAccent else fg,maxLines=1)
+                        }
+                    }
+                }
+            }
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text("sway.",fontSize=38.sp,fontWeight=FontWeight.Bold,color=fg)
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick={light=!light;prefs.edit().putBoolean("light",light).apply()}) { SwayIcon(if(light) "moon" else "sun",accent,Modifier.size(24.dp),if(light) "Dark theme" else "Light theme") }
+                    TextButton(enabled=!generating,onClick={destination="Closet"}) { SwayIcon("heart",accent,Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text(saved.size.toString()) }
+                }
+                when(destination) {
+                    "Discover" -> {
+                        TabRow(selectedTabIndex=feeds.indexOf(feed),containerColor=bg,contentColor=accent,modifier=Modifier.pointerInput(feed){
+                            var drag=0f
+                            detectHorizontalDragGestures(onDragStart={drag=0f},onDragEnd={
+                                if(kotlin.math.abs(drag)>70) feed=feeds[(feeds.indexOf(feed)+if(drag<0) 1 else -1).coerceIn(0,feeds.lastIndex)]
+                            }) { change,amount -> change.consume();drag+=amount }
+                        }) { feeds.forEach { name -> Tab(selected=feed==name,onClick={feed=name},text={Text(name,fontSize=12.sp,maxLines=1)}) } }
+                        OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(26.dp),placeholder={Text("Find your next look")},leadingIcon={SwayIcon("spark",accent,Modifier.size(22.dp))},trailingIcon={IconButton(onClick={filters=true}){SwayIcon("filter",accent,Modifier.size(22.dp),"Filters")}})
+                        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            listOf("All","Jackets","Shirts","Pants").forEach { c -> FilterChip(selected=category==c,onClick={category=c;session.updateCategory(c);refresh()},label={Text(c)},shape=RoundedCornerShape(24.dp)) }
+                        }
+                        Text(if(feed=="For You") "THE PERSONAL EDIT" else "SAMPLE SORT · NOT LIVE",fontSize=10.sp,letterSpacing=2.sp,color=accent)
+                        if(product!=null) {
+                            var dx by remember(product.id){mutableFloatStateOf(0f)}
+                            var dy by remember(product.id){mutableFloatStateOf(0f)}
+                            val x by animateFloatAsState(dx,spring(stiffness=Spring.StiffnessMedium),label="cardX")
+                            val y by animateFloatAsState(dy,spring(stiffness=Spring.StiffnessMedium),label="cardY")
+                            fun vote(v:Vote){session.voteFor(product.id,v);haptic.performHapticFeedback(HapticFeedbackType.LongPress);refresh();dx=0f;dy=0f}
+                            Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer{translationX=x;translationY=y;rotationZ=x/35f}.clip(RoundedCornerShape(28.dp)).pointerInput(product.id){
+                                detectDragGestures(onDragCancel={dx=0f;dy=0f},onDragEnd={when{
+                                    dy < -120 && kotlin.math.abs(dy)>kotlin.math.abs(dx)->vote(Vote.LOVE)
+                                    dx>120->vote(Vote.LIKE)
+                                    dx < -120->vote(Vote.PASS)
+                                    else->{dx=0f;dy=0f}
+                                }}){change,amount->change.consume();dx+=amount.x;dy+=amount.y}
+                            }) {
+                                GarmentArt(product,Modifier.fillMaxSize())
+                                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.86f)))).padding(18.dp)) {
+                                    Text("STUDIO ILLUSTRATION",color=lime,fontSize=10.sp,letterSpacing=2.sp)
+                                    Text(product.title,color=Color.White,fontSize=27.sp,fontFamily=FontFamily.Serif)
+                                    Text("USD "+product.cents/100.0+" · sample price",color=Color.White)
+                                }
+                                if(kotlin.math.abs(dx)>45||dy < -45) Text(if(dy < -45 && kotlin.math.abs(dy)>kotlin.math.abs(dx)) "LOVE" else if(dx>0) "SAVE" else "PASS",color=lime,fontSize=28.sp,fontWeight=FontWeight.Bold,modifier=Modifier.align(Alignment.TopCenter).padding(20.dp).background(ink,RoundedCornerShape(12.dp)).padding(8.dp))
+                            }
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically) {
+                                SwayAction("undo","Undo",fg,panel){session.undo();refresh()}
+                                SwayAction("close","Pass",Color(0xFFF1A6A2),panel){vote(Vote.PASS)}
+                                SwayAction("mirror","Try on",onAccent,accent,60){tryProduct=product;destination="Mirror"}
+                                SwayAction("heart","Save",accent,panel){vote(Vote.LIKE)}
+                                SwayAction("star","Love",if(light) Color(0xFF826020) else Color(0xFFE9CC83),panel){vote(Vote.LOVE)}
+                            }
+                        } else {
+                            Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
+                                Column(horizontalAlignment=Alignment.CenterHorizontally){Text("You're all caught up",fontSize=24.sp);Text("Change filters or undo a choice.");TextButton(onClick={session.undo();refresh()}){Text("Undo")}}
+                            }
+                        }
+                        Text("← Pass     ↑ Love     Save →",fontSize=10.sp,color=fg,modifier=Modifier.align(Alignment.CenterHorizontally))
+                    }
+                    "Stylist" -> {
+                        Text("Your personal stylist",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        Text("Search the local sample edit. AI conversation is not connected yet.")
+                        OutlinedTextField(query,{query=it},label={Text("Search product keywords")},modifier=Modifier.fillMaxWidth())
+                        Button(onClick={destination="Discover"}){Text("Explore matches")}
+                    }
+                    "Mirror" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Text("Your smart mirror",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        tryProduct?.let { p ->
+                            Text("Selected look · upload its product photo below",fontWeight=FontWeight.Bold)
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){GarmentArt(p,Modifier.size(88.dp).clip(RoundedCornerShape(16.dp)));Text(p.title,fontSize=20.sp)}
+                            TextButton(enabled=!generating,onClick={tryProduct=null;destination="Discover"}){Text("Change look")}
+                        }
+                        Text("1 · Choose a sample person photo",fontWeight=FontWeight.Bold)
+                        preview?.let { Image(it,"Your body photo",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit) }
+                        Button(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))},enabled=!generating){Text(if(preview==null) "Choose body photo" else "Replace body photo")}
+                        if(photoError) Text("Unable to load photo.")
+                        Text("2 · Choose the garment",fontWeight=FontWeight.Bold)
+                        garmentPreview?.let{Image(it,"Garment reference",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)}
+                        Button(onClick={garmentPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))},enabled=!generating){Text("Choose garment photo")}
+                        if(garmentError) Text("Unable to load garment photo.")
+                        if(tryOnEnabled){
+                            Text("Garment type",fontWeight=FontWeight.Medium)
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                listOf("tops" to "Top","bottoms" to "Pants","one-pieces" to "Dress").forEach { (value,label) ->
+                                    FilterChip(selected=tryCategory==value,onClick={tryCategory=value;resultImage=null;consent=false},label={Text(label)},enabled=!generating)
+                                }
+                            }
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                listOf("flat-lay" to "Product photo","model" to "On a model").forEach { (value,label) ->
+                                    FilterChip(selected=photoType==value,onClick={photoType=value;resultImage=null;consent=false},label={Text(label)},enabled=!generating)
+                                }
+                            }
+                            Text("3 · Try on",fontWeight=FontWeight.Bold)
+                            Text("Private beta · use only non-sensitive sample images. Photos go to the configured Hugging Face service.")
+                            OutlinedTextField(devToken,{devToken=it},label={Text("Beta access code")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!generating)
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!generating)
+                                Text("These are non-sensitive sample photos I have permission to use. I agree to send them to the configured cloud AI provider for this preview.")
+                            }
+                            Button(enabled=preview!=null&&garmentPreview!=null&&consent&&devToken.length>=32&&!generating,onClick={
+                                val person=preview ?: return@Button
+                                val garment=garmentPreview ?: return@Button
+                                val token=devToken
+                                generating=true;generationError=null;resultImage=null;comparison="After"
+                                scope.launch{
+                                    try{resultImage=generateTryOn(person,garment,token,tryCategory,photoType)}
+                                    catch(e:CancellationException){throw e}
+                                    catch(e:IllegalStateException){generationError=e.message ?: "Could not create a preview."}
+                                    catch(e:Exception){generationError="Cloud preview unavailable. Check your connection and try again later."}
+                                    finally{generating=false;consent=false}
+                                }
+                            },modifier=Modifier.fillMaxWidth()){Text(if(generating) "Creating preview…" else "Try on")}
+                            if(generating){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Waiting for the cloud GPU. Free capacity can take a few minutes.")}
+                            generationError?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+                            resultImage?.let{image->
+                                Text("AI appearance preview",fontWeight=FontWeight.Bold)
+                                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                    listOf("Before","After","Compare").forEach { mode ->
+                                        FilterChip(selected=comparison==mode,onClick={comparison=mode},label={Text(mode)})
+                                    }
+                                }
+                                if(comparison=="Compare"){
+                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        preview?.let{before->Column(Modifier.weight(1f)){Text("Before");Image(before,"Original body photo",Modifier.fillMaxWidth().height(260.dp),contentScale=ContentScale.Fit)}}
+                                        Column(Modifier.weight(1f)){Text("After");Image(image,"AI generated outfit",Modifier.fillMaxWidth().height(260.dp),contentScale=ContentScale.Fit)}
+                                    }
+                                } else {
+                                    val shown=if(comparison=="Before") preview else image
+                                    shown?.let { Image(it,comparison,Modifier.fillMaxWidth().height(360.dp),contentScale=ContentScale.Fit) }
+                                }
+                                Text("AI appearance preview, not measured fit. Check your skin tone, face and garment details against the original.")
+                            }
+                            TextButton(enabled=!generating,onClick={photo=null;preview=null;garmentUri=null;garmentPreview=null;resultImage=null;consent=false;generationError=null;devToken=""}){Text("Clear images and token")}
+                        }else Text("AI generation is available only in the development build.")
+                        listOf("Live AR","360° precision fitting").forEach { mode ->
+                            Surface(shape=RoundedCornerShape(20.dp),color=panel,modifier=Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(20.dp)){Text(mode,fontSize=22.sp);Text("Coming later · engine not connected")}
+                            }
+                        }
+                    }
+                    "Closet" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Text("Your collection",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        if(saved.isEmpty()) Text("Save a look to start your collection.")
+                        saved.forEach { p -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                            GarmentArt(p,Modifier.size(84.dp).clip(RoundedCornerShape(14.dp)))
+                            Column{Text(p.title,fontSize=20.sp);Text("Sample · USD "+p.cents/100.0)}
+                        } }
+                    }
+                    else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Text("Make it yours",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        Text("01 / Full-body photo",fontWeight=FontWeight.Bold)
+                        Text("Stand in even light with your whole body visible. The photo stays in this session.")
+                        preview?.let{Image(it,"Selected body photo",Modifier.fillMaxWidth().height(220.dp),contentScale=ContentScale.Fit)}
+                        if(photoError) Text("Unable to load photo on this device.")
+                        Button(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text("Choose body photo")}
+                        TextButton(onClick={photo=null;preview=null}){Text("Remove photo")}
+                        Text("02 / Shopping preferences",fontWeight=FontWeight.Bold)
+                        Text("Budget USD "+budget.toInt())
+                        TextButton(onClick={filters=true}){Text("Edit filters")}
+                        TextButton(onClick={session.reset();category=session.category;budget=session.budgetCents/100f;query="";photo=null;preview=null;refresh()}){Text("Reset preferences and photo")}
+                        Text("Body measurements and appearance analysis are not connected yet.")
+                    }
+                }
+            }
+        }
+        if(filters) ModalBottomSheet(onDismissRequest={filters=false}) {
+            Column(Modifier.fillMaxWidth().padding(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text("Your budget",fontSize=28.sp,fontFamily=FontFamily.Serif)
+                Text("Up to USD "+budget.toInt())
+                Slider(value=budget.coerceIn(25f,250f),onValueChange={budget=it;session.updateBudget((it*100).toInt());refresh()},valueRange=25f..250f,steps=44)
+                Button(onClick={filters=false},modifier=Modifier.fillMaxWidth()){Text("Done")}
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable private fun GarmentArt(product:Product, modifier:Modifier=Modifier) {
+    val garment = when(product.id){"olive"->Color(0xFF66704D);"navy"->Color(0xFF293A50);"linen"->Color(0xFFE6DBBF);"sand"->Color(0xFFBCA27C);else->Color(0xFF415B47)}
+    Canvas(modifier.background(Brush.verticalGradient(listOf(Color(0xFFE4DED1),Color(0xFF9C9B8C))))) {
+        val w=size.width;val h=size.height
+        val s=minOf(w,h)*0.83f;val ox=(w-s)/2;val oy=(h-s)/2
+        val outline=Path()
+        fun p(x:Float,y:Float)=outline.lineTo(ox+x*s,oy+y*s)
+        if(product.id=="sand"){
+            outline.moveTo(ox+.27f*s,oy+.12f*s);p(.73f,.12f);p(.76f,.91f);p(.54f,.91f);p(.50f,.42f);p(.46f,.91f);p(.24f,.91f);outline.close()
+        }else{
+            outline.moveTo(ox+.36f*s,oy+.13f*s);p(.18f,.21f);p(.04f,.61f);p(.20f,.67f);p(.27f,.43f);p(.27f,.88f);p(.73f,.88f);p(.73f,.43f);p(.80f,.67f);p(.96f,.61f);p(.82f,.21f);p(.64f,.13f);p(.50f,.24f);outline.close()
+        }
+        drawPath(outline,garment)
+        drawPath(outline,Color.Black.copy(alpha=.25f),style=Stroke(width=s*.009f))
+        if(product.id!="sand") drawLine(Color.Black.copy(alpha=.28f),androidx.compose.ui.geometry.Offset(ox+s*.50f,oy+s*.24f),androidx.compose.ui.geometry.Offset(ox+s*.50f,oy+s*.88f),strokeWidth=s*.009f)
+    }
+}
+
+@Composable private fun SwayAction(icon:String,label:String,tint:Color,fill:Color,diameter:Int=48,onClick:()->Unit) {
+    val interaction=remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if(pressed) .90f else 1f,spring(),label="action")
+    Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        Box(Modifier.size(diameter.dp).graphicsLayer{scaleX=scale;scaleY=scale}.clip(androidx.compose.foundation.shape.CircleShape).background(fill).clickable(interactionSource=interaction,indication=null,role=Role.Button,onClick=onClick).semantics{contentDescription=label},contentAlignment=Alignment.Center) {
+            SwayIcon(icon,tint,Modifier.size(25.dp))
+        }
+        Text(label,fontSize=10.sp,color=MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable private fun SwayIcon(name:String,color:Color,modifier:Modifier=Modifier,label:String?=null) {
+    Canvas(if(label==null) modifier else modifier.semantics{contentDescription=label}) {
+        val w=size.width;val h=size.height;val sw=minOf(w,h)*.075f
+        fun pt(x:Float,y:Float)=Offset(x*w,y*h)
+        fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(color,pt(x,y),pt(a,b),strokeWidth=sw,cap=StrokeCap.Round)
+        fun path(coords:List<Pair<Float,Float>>,closed:Boolean=false){
+            val p=Path();coords.forEachIndexed{i,v->if(i==0)p.moveTo(v.first*w,v.second*h)else p.lineTo(v.first*w,v.second*h)};if(closed)p.close();drawPath(p,color,style=Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round))
+        }
+        when(name){
+            "discover"->{drawRoundRect(color,topLeft=pt(.22f,.14f),size=Size(w*.64f,h*.65f),cornerRadius=androidx.compose.ui.geometry.CornerRadius(w*.08f),style=Stroke(sw));line(.10f,.30f,.10f,.90f);line(.10f,.90f,.70f,.90f)}
+            "spark"->path(listOf(.5f to .06f,.62f to .38f,.94f to .5f,.62f to .62f,.5f to .94f,.38f to .62f,.06f to .5f,.38f to .38f),true)
+            "mirror"->{path(listOf(.34f to .12f,.12f to .12f,.12f to .34f));path(listOf(.66f to .12f,.88f to .12f,.88f to .34f));path(listOf(.12f to .66f,.12f to .88f,.34f to .88f));path(listOf(.88f to .66f,.88f to .88f,.66f to .88f));drawCircle(color,w*.17f,pt(.5f,.43f),style=Stroke(sw));drawArc(color,195f,150f,false,pt(.31f,.61f),Size(w*.38f,h*.26f),style=Stroke(sw))}
+            "heart"->{val p=Path();p.moveTo(.5f*w,.87f*h);p.cubicTo(.42f*w,.76f*h,.06f*w,.53f*h,.09f*w,.31f*h);p.cubicTo(.12f*w,.08f*h,.37f*w,.08f*h,.5f*w,.31f*h);p.cubicTo(.63f*w,.08f*h,.88f*w,.08f*h,.91f*w,.31f*h);p.cubicTo(.94f*w,.53f*h,.58f*w,.76f*h,.5f*w,.87f*h);drawPath(p,color,style=Stroke(sw,join=StrokeJoin.Round))}
+            "person"->{drawCircle(color,w*.17f,pt(.5f,.29f),style=Stroke(sw));drawArc(color,180f,180f,false,pt(.14f,.53f),Size(w*.72f,h*.66f),style=Stroke(sw))}
+            "close"->{line(.22f,.22f,.78f,.78f);line(.78f,.22f,.22f,.78f)}
+            "undo"->{path(listOf(.36f to .19f,.14f to .42f,.36f to .64f));val p=Path();p.moveTo(w*.14f,h*.42f);p.lineTo(w*.59f,h*.42f);p.cubicTo(w*.95f,h*.42f,w*.95f,h*.85f,w*.55f,h*.85f);drawPath(p,color,style=Stroke(sw,cap=StrokeCap.Round))}
+            "star"->{val points=(0..9).map{i->val a=-Math.PI/2+i*Math.PI/5;val radius=if(i%2==0).43 else .19;(.5+radius*kotlin.math.cos(a)).toFloat() to (.5+radius*kotlin.math.sin(a)).toFloat()};path(points,true)}
+            "filter"->{line(.12f,.25f,.88f,.25f);line(.12f,.5f,.88f,.5f);line(.12f,.75f,.88f,.75f);drawCircle(color,w*.09f,pt(.33f,.25f));drawCircle(color,w*.09f,pt(.67f,.5f));drawCircle(color,w*.09f,pt(.42f,.75f))}
+            "sun"->{drawCircle(color,w*.20f,pt(.5f,.5f),style=Stroke(sw));for(i in 0..7){val a=i*Math.PI/4;val x=kotlin.math.cos(a).toFloat();val y=kotlin.math.sin(a).toFloat();line(.5f+x*.32f,.5f+y*.32f,.5f+x*.44f,.5f+y*.44f)}}
+            "moon"->{val p=Path();p.moveTo(w*.63f,h*.12f);p.cubicTo(w*.08f,h*.10f,w*.04f,h*.85f,w*.55f,h*.89f);p.cubicTo(w*.75f,h*.91f,w*.88f,h*.79f,w*.92f,h*.62f);p.cubicTo(w*.49f,h*.76f,w*.31f,h*.39f,w*.63f,h*.12f);drawPath(p,color,style=Stroke(sw))}
+        }
+    }
 }

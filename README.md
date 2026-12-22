@@ -2,9 +2,9 @@
 Native SwiftUI and Jetpack Compose with shared Kotlin discovery state. Local fictional catalog; no network requests. Preferences persist locally. Photo picker previews are session-only.
 
 ## Build prerequisites
-JDK 17, Gradle 8.13 (install from official distribution), Android SDK 36. For iOS: macOS, Xcode 26.0 compatible with Kotlin 2.2.21, XcodeGen, Gradle on PATH (including Xcode build environment). Versions are compatibility baseline, not a security clearance or latest-version claim. No Gradle wrapper binary is bundled; generate and verify one locally before CI.
+Use the repository Gradle wrapper and the existing build configuration, Android SDK 36, and the JDK required by the configured toolchain. For iOS: macOS, Xcode and XcodeGen. The current dependency versions and wrapper are preserved from main; compatibility and security still require a successful native build and dependency review.
 
-Android: `gradle :android:assembleDebug` or open root in Android Studio and run android.
+Android: `./gradlew :android:assembleDebug` or open root in Android Studio and run android.
 iOS: `cd ios && xcodegen generate`, open Mirror.xcodeproj and select simulator. Direct Kotlin framework integration uses the Xcode prebuild script; signing needed for real devices.
 
 ## Local domain smoke test
@@ -18,3 +18,9 @@ Domain tests and Swift parser can run on Linux; full Gradle/Xcode builds, genera
 - Android photo preview currently requires API 28+; iOS uses PhotosPicker. Neither uploads photos. No actual try-on or AR yet.
 - Internal module and bundle identifiers retain Mirror to avoid unnecessary migration; SWAY is a working brand pending clearance.
 - Verified: Kotlin JVM smoke tests (including restore, malformed data, reset and filters); Swift parser. Not verified: native compilation, UI behavior, dependency security or device builds.
+
+## Cloud try-on v0.4 (development)
+See [browser-only cloud setup](docs/CLOUD_TRY_ON.md) for the sample-only Hugging Face + Cloudflare integration. The older local-only status above describes Sprint 2; the Android debug cloud flow is not yet live-validated.
+
+## Dedicated Hugging Face beta v0.6 (development)
+See [grant-gated Hugging Face setup](docs/HF_DEDICATED_BETA.md) for the dedicated GPU option and [Supabase beta access](docs/BETA_ACCESS.md) for the invite and quota safeguards. The beta targets up to 50 sample-only testers; deployment, real GPU throughput and billing terms are not validated. Both cloud modes remain disabled by default.

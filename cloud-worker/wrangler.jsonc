@@ -1,0 +1,6 @@
+{
+  "name": "late-lab-917csway-api-dev",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-21",
+  "vars": { "SWAY_SAMPLE_ONLY": "false", "HF_API_NAME": "try_on", "SWAY_PROVIDER": "huggingface", "SWAY_BETA_ENABLED": "false" }
+}

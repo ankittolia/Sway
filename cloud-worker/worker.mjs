@@ -1,0 +1,114 @@
+// SWAY sample-only development gateway. Never log photos, tokens or upstream responses.
+const ORIGIN = 'https://fashn-ai-fashn-vton-1-5.hf.space';
+const API = ORIGIN + '/gradio_api';
+const MAX_IMAGE=2_000_000, MAX_BODY=4_100_000, MAX_RESULT=8_000_000;
+const headers = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+const json=(status,body)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json'}});
+class GatewayError extends Error { constructor(status,message){super(message);this.status=status;} }
+async function matches(a,b){
+  const enc=new TextEncoder();
+  const [x,y]=await Promise.all([a,b].map(s=>crypto.subtle.digest('SHA-256',enc.encode(s))));
+  const aa=new Uint8Array(x),bb=new Uint8Array(y);let difference=0;
+  for(let i=0;i<aa.length;i++)difference|=aa[i]^bb[i];
+  return difference===0;
+}
+async function validPhoto(file){
+  if(!(file instanceof File)||file.type!=='image/jpeg'||file.size<4||file.size>MAX_IMAGE)return false;
+  const bytes=new Uint8Array(await file.slice(0,3).arrayBuffer());
+  return bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+}
+async function boundedText(response,max=100_000){
+  if(!response.body)throw new GatewayError(502,'Empty provider response');
+  const reader=response.body.getReader();const decoder=new TextDecoder();let size=0,text='';
+  try {for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)throw new GatewayError(502,'Oversized provider response');text+=decoder.decode(value,{stream:true});}return text+decoder.decode();}
+  finally{await reader.cancel().catch(()=>{});}
+}
+async function gradio(person,garment,category,photoType,env,fetcher){
+  const signal=AbortSignal.timeout(180_000);
+  const auth={Authorization:'Bearer '+env.HF_TOKEN};
+  async function call(path,init={}){
+    const res=await fetcher(API+path,{...init,signal,redirect:'error',headers:{...auth,...init.headers}});
+    if(!res.ok){await res.body?.cancel();throw new GatewayError(res.status===429?429:502,res.status===429?'Free GPU quota is busy or exhausted. Try again later.':'Try-on provider unavailable.');}return res;
+  }
+  const uploads=new FormData();uploads.append('files',person,'person.jpg');uploads.append('files',garment,'garment.jpg');
+  const paths=JSON.parse(await boundedText(await call('/upload',{method:'POST',body:uploads})));
+  if(!Array.isArray(paths)||paths.length!==2||paths.some(p=>typeof p!=='string'||!p.startsWith('/tmp/')))throw new GatewayError(502,'Unexpected upload response');
+  const file=path=>({path,meta:{_type:'gradio.FileData'}});
+  const endpoint='/call/'+(env.HF_API_NAME||'try_on');
+  if(!/^\/call\/[a-zA-Z0-9_]+$/.test(endpoint))throw new GatewayError(503,'Invalid provider configuration');
+  const queued=JSON.parse(await boundedText(await call(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:[file(paths[0]),file(paths[1]),category,photoType,50,1.5,42,true]})})));
+  if(typeof queued.event_id!=='string'||!/^[-a-zA-Z0-9_]{1,128}$/.test(queued.event_id))throw new GatewayError(502,'Unexpected provider job');
+  const events=await boundedText(await call(endpoint+'/'+queued.event_id));
+  const complete=events.replace(/\r\n/g,'\n').split('\n\n').find(s=>s.split('\n').some(l=>l.trim()==='event: complete'));
+  if(!complete)throw new GatewayError(502,'GPU job did not complete. Free quota may be exhausted.');
+  const result=JSON.parse(complete.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n'));
+  const url=new URL(result?.[0]?.url||'',ORIGIN);
+  if(url.origin!==ORIGIN||!url.pathname.startsWith('/gradio_api/file=')||url.username||url.password)throw new GatewayError(502,'Unexpected provider image URL');
+  const image=await fetcher(url,{headers:auth,redirect:'error',signal});
+  return imageResponse(image);
+}
+async function imageResponse(image){
+  const mime=image.headers.get('Content-Type')?.split(';')[0];
+  const len=Number(image.headers.get('Content-Length')||0);
+  if(!image.ok||!image.body||!['image/png','image/jpeg','image/webp'].includes(mime)||len>MAX_RESULT){await image.body?.cancel();throw new GatewayError(502,'Invalid provider image');}
+  let total=0;const stream=image.body.pipeThrough(new TransformStream({transform(chunk,controller){total+=chunk.byteLength;if(total>MAX_RESULT){controller.error('Image too large');return;}controller.enqueue(chunk);}}));
+  return new Response(stream,{headers:{...headers,'Content-Type':mime,'X-Sway-Preview':'appearance-only'}});
+}
+
+// Provider selection is explicit. Never silently send a photo to a different host.
+function checkedURL(value,domain){
+  try{ const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password||url.port||!url.hostname.endsWith(domain)||url.search||url.hash)return null;return url; }catch{return null;}
+}
+function configured(env){
+  if(env.SWAY_SAMPLE_ONLY!=='true')return false;
+  if((env.SWAY_PROVIDER||'huggingface')==='huggingface')return !!env.HF_TOKEN&&typeof env.SWAY_DEV_TOKEN==='string'&&env.SWAY_DEV_TOKEN.length>=32;
+  if(env.SWAY_PROVIDER==='hf-dedicated')return env.SWAY_BETA_ENABLED==='true'&&!!checkedURL(env.HF_DEDICATED_URL,'.hf.space')&&typeof env.HF_DEDICATED_KEY==='string'&&env.HF_DEDICATED_KEY.length>=32&&!!env.HF_TOKEN&&!!checkedURL(env.SUPABASE_URL,'.supabase.co')&&!!env.SUPABASE_SERVER_KEY;
+  return false;
+}
+async function reserveInvite(token,env,fetcher){
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
+  const url=new URL('/rest/v1/rpc/sway_reserve_beta_try_on',env.SUPABASE_URL);
+  const key=env.SUPABASE_SERVER_KEY;
+  const auth=key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{};
+  const res=await fetcher(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{...auth,apikey:key,'Content-Type':'application/json'},body:JSON.stringify({p_digest:hash})});
+  if(!res.ok){await res.body?.cancel();throw new GatewayError(503,'Beta access temporarily unavailable');}
+  const result=JSON.parse(await boundedText(res,1000));
+  if(result==='unauthorized')throw new GatewayError(401,'Invalid beta access code');
+  if(result==='limit')throw new GatewayError(429,'Try-on allowance reached. Please try again later.');
+  if(result!=='ok')throw new GatewayError(503,'Beta access temporarily unavailable');
+}
+async function dedicatedPreview(person,garment,category,photoType,env,fetcher){
+  const form=new FormData();form.append('person',person,'person.jpg');form.append('garment',garment,'garment.jpg');
+  form.set('category',category);form.set('photo_type',photoType);form.set('sample_consent','true');
+  const auth={Authorization:'Bearer '+env.HF_TOKEN,'X-Sway-Key':env.HF_DEDICATED_KEY};
+  const image=await fetcher(env.HF_DEDICATED_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(180000),headers:auth,body:form});
+  if(!image.ok){await image.body?.cancel();throw new GatewayError(image.status===429?429:502,'Cloud GPU unavailable. Please try again later.');}
+  return imageResponse(image);
+}
+export function createWorker(fetcher=fetch){return {async fetch(request,env){
+  const path=new URL(request.url).pathname;
+  if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),provider:env.SWAY_PROVIDER||'huggingface'});
+  if(path!=='/v1/try-on'||request.method!=='POST')return json(404,{error:'Not found'});
+  if(!configured(env))return json(503,{error:'Sample-only try-on is not configured'});
+  const auth=request.headers.get('authorization')||'';
+  const useInvite=env.SWAY_PROVIDER==='hf-dedicated';
+  if(auth.length>512|| (useInvite ? !/^Bearer [a-f0-9]{64}$/.test(auth) : !await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN)))return json(401,{error:'Unauthorized'});
+  const len=Number(request.headers.get('content-length'));
+  if(!Number.isInteger(len)||len<=0||len>MAX_BODY)return json(413,{error:'Request too large or missing length'});
+  if(!request.headers.get('content-type')?.startsWith('multipart/form-data;'))return json(415,{error:'Expected multipart images'});
+  try {
+    // Enforce the actual body limit too; the caller-provided length is not a security boundary.
+    const reader=request.body.getReader();let count=0;const parts=[];
+    try {for(;;){const {done,value}=await reader.read();if(done)break;count+=value.byteLength;if(count>MAX_BODY)throw new GatewayError(413,'Request too large');parts.push(value);}}
+    finally{await reader.cancel().catch(()=>{});}
+    const form=await new Response(new Blob(parts),{headers:{'content-type':request.headers.get('content-type')}}).formData();
+    const person=form.get('person'),garment=form.get('garment'),category=form.get('category'),type=form.get('photo_type');
+    if(form.get('sample_consent')!=='true')return json(400,{error:'Sample-image consent required'});
+    if(!['tops','bottoms','one-pieces'].includes(category)||!['flat-lay','model'].includes(type))return json(400,{error:'Select a garment category and photo type'});
+    if(!await validPhoto(person)||!await validPhoto(garment))return json(400,{error:'Use JPEG photos up to 2 MB each'});
+    if(useInvite){await reserveInvite(auth.slice(7),env,fetcher);return await dedicatedPreview(person,garment,category,type,env,fetcher);}
+    return await gradio(person,garment,category,type,env,fetcher);
+  }catch(e){return json(e instanceof GatewayError?e.status:502,{error:e instanceof GatewayError?e.message:'Try-on unavailable. Please try later.'});}
+}};}
+export default createWorker();
+
