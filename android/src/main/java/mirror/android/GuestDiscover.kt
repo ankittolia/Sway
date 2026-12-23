@@ -557,7 +557,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var loading by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf<String?>(null)}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri->
-        if(uri!=null && uri!=source){person=null;result=null;consent=false;message=null;loading=true;source=uri}
+        if(uri!=null && uri!=source){person=null;onSamplePhoto(null);result=null;consent=false;message=null;loading=true;source=uri}
     }
     LaunchedEffect(source){
         val uri=source ?: return@LaunchedEffect
@@ -593,7 +593,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 val id=item.tryId?:return@Button
                 busy=true;consent=false;message=null
                 scope.launch{
-                    try{val token=getOrEnrollBetaSession(context);val rendered=generateCatalogTryOn(original,token,id);ensureActive();comparison="After";result=rendered}
+                    try{val token=getOrEnrollBetaSession(context);val rendered=generateCatalogTryOn(original,token,id);ensureActive();comparison="After";expanded=false;result=rendered}
                     catch(e:CancellationException){throw e}catch(e:Exception){message=(e as? IllegalStateException)?.message?:"Preview unavailable. Try again later."}
                     finally{busy=false}
                 }
