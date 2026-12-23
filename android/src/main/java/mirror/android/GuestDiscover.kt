@@ -184,7 +184,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
     var draft by remember{mutableStateOf(GuestFilters())}
-    val brands=remember{mutableStateListOf("Zara","H&M","Banana Republic","Old Navy")}
+    val brands=remember{mutableStateListOf("Adidas","Abercrombie & Fitch","American Eagle","ASOS","Banana Republic","Calvin Klein","Carhartt","COS","Diesel","Everlane","Fossil","Gap","Guess","H&M","Hugo Boss","J.Crew","Levi’s","Lululemon","Mango","Michael Kors","Nike","Old Navy","Patagonia","Polo Ralph Lauren","Puma","Reebok","Tommy Hilfiger","Uniqlo","Urban Outfitters","Versace","Zara")}
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
     var filters by remember{mutableStateOf(false)};var showSaved by remember{mutableStateOf(false)}
     var gridMode by remember{mutableStateOf(false)};val gridState=rememberLazyGridState()
@@ -297,7 +297,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ ${saved.size}")}}
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
         TextButton(onClick=onSamples){Text("Test virtual try-on with samples")}
         if(showSaved){
             var outfitRotation by remember{mutableIntStateOf(0)}
@@ -341,12 +341,18 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                         HorizontalDivider()
                         Text("Brand",style=MaterialTheme.typography.titleMedium)
                         Text("Brand search may include resale and related products.",style=MaterialTheme.typography.bodySmall)
-                        (listOf("")+brands).chunked(2).forEach{group->Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){group.forEach{value->FilterChip(selected=draft.brand==value,onClick={draft=draft.copy(brand=value)},label={Text(value.ifBlank{"All brands"},maxLines=1,overflow=TextOverflow.Ellipsis)})}}}
-                        OutlinedTextField(brandInput,{brandInput=it.take(60)},label={Text("Find another brand")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                        var brandMenu by remember{mutableStateOf(false)}
+                        Box{
+                            OutlinedButton(onClick={brandMenu=true}){Text(draft.brand.ifBlank{"All brands"}+" ▾")}
+                            DropdownMenu(expanded=brandMenu,onDismissRequest={brandMenu=false}){
+                                (listOf("")+brands.sorted()).filter{it.isEmpty()||it.contains(brandInput,ignoreCase=true)}.forEach{value->DropdownMenuItem(text={Text(value.ifBlank{"All brands"})},onClick={draft=draft.copy(brand=value);brandMenu=false;brandInput=""})}
+                            }
+                        }
+                        OutlinedTextField(brandInput,{brandInput=it.take(60)},label={Text("Search or enter any brand")},singleLine=true,modifier=Modifier.fillMaxWidth())
                         TextButton(enabled=brandInput.isNotBlank(),onClick={
                             val value=brandInput.trim()
                             val existing=brands.firstOrNull{it.equals(value,ignoreCase=true)}
-                            if(existing==null&&brands.size>=12)brands.removeAt(4)
+                            
                             if(existing==null)brands.add(value)
                             draft=draft.copy(brand=existing?:value);brandInput=""
                         }){Text("Select brand")}
@@ -388,9 +394,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 var x by remember(current.id){mutableFloatStateOf(0f)}
                 var dragging by remember(current.id){mutableStateOf(false)}
                 val slide by animateFloatAsState(x,spring(),label="guestSlide")
-                Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.weight(1f).fillMaxWidth()){
-                    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant).pointerInput(current.id,busy){
+                Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.weight(1f).fillMaxWidth().pointerInput(current.id,busy){
                             detectHorizontalDragGestures(
                                 onDragStart={dragging=true;x=0f},
                                 onDragCancel={dragging=false;x=0f},
@@ -400,9 +404,11 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                                     if(!busy&&threshold>0&&kotlin.math.abs(distance)>=threshold)vote(distance>0)
                                 }
                             ){change,delta->change.consume();x+=delta}
-                        },contentAlignment=Alignment.Center){
+                        }.graphicsLayer{translationX=if(dragging)x*0.32f else slide*0.32f;rotationZ=(if(dragging)x else slide)/90f}){
+                    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){
                             val photo=current.image?.let{photos[it]}
-                            Box(Modifier.fillMaxSize().graphicsLayer{translationX=if(dragging)x*0.32f else slide*0.32f;rotationZ=(if(dragging)x else slide)/90f},contentAlignment=Alignment.Center){
+                            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
                                 key(current.id){Crossfade(targetState=photo,label="retailerPhoto"){bitmap->
                                     if(bitmap!=null)Image(bitmap,current.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
                                     else if(current.image==null || unavailable[current.image]==true)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text("Retailer photo unavailable")}
