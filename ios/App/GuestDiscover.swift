@@ -292,7 +292,17 @@ struct GuestDiscover:View {
                     Text("Outfit builder").font(.title2)
                     if outfit.isEmpty{Text("Save a top and bottom, or a dress, to build an outfit.")}
                     else{
-                        Text(outfit.map{$0.title}.joined(separator:" + ")).lineLimit(3)
+                        HStack(alignment:.top,spacing:8){
+                            ForEach(outfit){item in
+                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id)},onTry:{selectedTry=item})
+                                    .frame(maxWidth:.infinity)
+                            }
+                        }
+                        if outfit.allSatisfy({$0.currency=="USD" && $0.cents>0 && Date().timeIntervalSince($0.receivedAt)<300}){
+                            Text("Outfit total: "+(Double(outfit.reduce(0){$0+$1.cents})/100).formatted(.currency(code:"USD")))
+                        }else{Text("Check current prices at retailers").font(.caption)}
+                        if outfit.allSatisfy({$0.tryId==nil}){Text("Virtual try-on is available for approved garments only. Use sample garments to test.").font(.caption)}
+                        Button("Test virtual try-on with samples",action:onSamples)
                         Button("Mix another outfit"){outfitRotation=outfitRotation==Int.max ? 0:outfitRotation+1}
                     }
                     Button("Reset style preferences"){tasteHistory=[];persistTaste()}
