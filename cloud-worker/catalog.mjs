@@ -1,6 +1,7 @@
 import {approvedGarments,approvedOffer} from './approved-garments.mjs';
 // Read-only Shopify Global Catalog development adapter. No product persistence or AI image use.
 const TOKEN_URL='https://api.shopify.com/auth/access_token';
+const PROVIDER_AGENT='SWAY-Catalog/1.0';
 const CATALOG_URL='https://catalog.shopify.com/api/ucp/mcp';
 const VERSION='2026-08-25';
 const PROFILE_URL='https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/.well-known/ucp';
@@ -39,8 +40,13 @@ function parse(url){
   const cursor=p.get('cursor');if(cursor!==null&&(!cursor||cursor.length>2048))fail(400,'Invalid cursor');
   return {query,filters,context:{address_country:'US'},pagination:{limit:Number(limit),...(cursor?{cursor}:{})}};
 }
-async function responseJson(res,max){
-  if(!res.ok){try{await res.body?.cancel();}catch{}fail(res.status===429?429:502,res.status===429?'Catalog busy. Try again later.':'Catalog provider unavailable.','HTTP_'+res.status);}
+async function responseJson(res,max,auth=false){
+  if(!res.ok){
+    const type=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    const suffix=auth&&res.status===403?(type==='text/html'?'_HTML':type==='application/json'||type?.endsWith('+json')?'_JSON':'_OTHER'):'';
+    try{await res.body?.cancel();}catch{}
+    fail(res.status===429?429:502,res.status===429?'Catalog busy. Try again later.':'Catalog provider unavailable.','HTTP_'+res.status+suffix);
+  }
   if(!res.body)fail(502,'Empty catalog response','EMPTY_BODY');
   const reader=res.body.getReader(), decoder=new TextDecoder();let size=0,body='';
   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)fail(502,'Catalog response too large','BODY_LIMIT');body+=decoder.decode(value,{stream:true});}return JSON.parse(body+decoder.decode());}
@@ -82,8 +88,8 @@ export function createCatalog(fetcher){
     if(same(pending))return pending.promise;
     const entry={id:env.SHOPIFY_CLIENT_ID,secret:env.SHOPIFY_CLIENT_SECRET};
     entry.promise=(async()=>{
-      const res=await fetcher(TOKEN_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_type:'client_credentials',client_id:entry.id,client_secret:entry.secret})});
-      const data=await responseJson(res,32_000);
+      const res=await fetcher(TOKEN_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/json','User-Agent':PROVIDER_AGENT,Accept:'application/json'},body:JSON.stringify({grant_type:'client_credentials',client_id:entry.id,client_secret:entry.secret})});
+      const data=await responseJson(res,32_000,true);
       if(!str(data.access_token,16000)||!data.access_token)fail(502,'Catalog authentication unavailable','MISSING_TOKEN');
       const seconds=Number(data.expires_in??3600);
       if(Number.isFinite(seconds)&&seconds>60)cached={id:entry.id,secret:entry.secret,token:data.access_token,until:Date.now()+Math.min(seconds-60,3540)*1000};
@@ -118,7 +124,7 @@ export function createCatalog(fetcher){
       stage='AUTH';
       const accessToken=await token(env);
       stage='SEARCH';
-      const res=await fetcher(CATALOG_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+accessToken},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE_URL}},catalog}}})});
+      const res=await fetcher(CATALOG_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json','User-Agent':PROVIDER_AGENT,Accept:'application/json',Authorization:'Bearer '+accessToken},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE_URL}},catalog}}})});
       if(res.status===401)cached=null;
       stage='SEARCH_RESPONSE';
       const data=await responseJson(res,2_000_000);

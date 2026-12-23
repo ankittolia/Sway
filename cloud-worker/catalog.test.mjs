@@ -29,7 +29,7 @@ test('validation rejects invalid parameters without upstream calls',async()=>{
 test('OAuth and UCP search with retailer, category, size, color, price and pagination',async()=>{
   let calls=0;
   const w=createWorker(async(url,init)=>{
-    assert.equal(init.redirect,'error');calls++;
+    assert.equal(init.redirect,'error');assert.equal(init.headers['User-Agent'],'SWAY-Catalog/1.0');assert.equal(init.headers.Accept,'application/json');calls++;
     if(calls===1){
       assert.equal(url,'https://api.shopify.com/auth/access_token');
       assert.deepEqual(JSON.parse(init.body),{grant_type:'client_credentials',client_id:'test-id',client_secret:'test-secret'});
@@ -225,5 +225,17 @@ test('both deployment configurations opt in to secure fetch redirect rejection',
     const config=JSON.parse(readFileSync(new URL(file,import.meta.url),'utf8'));
     assert.ok(config.compatibility_flags.includes('fetch_redirect_error'),file);
     assert.ok(!config.compatibility_flags.includes('no_fetch_redirect_error'),file);
+  }
+});
+
+
+test('403 token diagnostics classify only response format and do not expose upstream content',async()=>{
+  for(const [type,suffix] of [['text/html; charset=utf-8','HTML'],['application/json','JSON'],['application/problem+json','JSON'],['text/plain','OTHER']]){
+    let calls=0;const w=createWorker(async(url,init)=>{
+      calls++;assert.equal(url,'https://api.shopify.com/auth/access_token');assert.equal(init.headers['User-Agent'],'SWAY-Catalog/1.0');
+      return new Response('secret provider body',{status:403,headers:{'Content-Type':type}});
+    });
+    const res=await w.fetch(guestReq(),guestEnv);assert.equal(res.status,502);const body=await res.json();
+    assert.equal(body.code,'CATALOG_AUTH_HTTP_403_'+suffix);assert.ok(!JSON.stringify(body).includes('secret provider body'));assert.equal(calls,1);
   }
 });
