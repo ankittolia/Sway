@@ -368,6 +368,21 @@ struct GuestDiscover:View {
                     }else{
                     if busy || paging{GuestLoadingBar(label:paging && look != nil ? "Finding more looks…":"Finding your next looks…")}
                     if let look{
+                        ZStack{
+                            if let next=page?.looks.dropFirst(index+1).first{
+                                let progress=reduceMotion ? 0 : min(1,abs(offset.width)/max(1,viewport.size.width))
+                                VStack(alignment:.leading,spacing:10){
+                                    ZStack{
+                                        Color.secondary.opacity(0.1)
+                                        if let url=next.image,let photo=photos[url]{Image(uiImage:photo).resizable().scaledToFit()}
+                                    }.frame(height:max(150,min(viewport.size.width*1.25,viewport.size.height-220))).clipShape(RoundedRectangle(cornerRadius:20))
+                                    Text(next.title).font(.system(size:22,design:.serif)).lineLimit(2)
+                                    Text(next.seller+" · "+next.price).font(.subheadline).lineLimit(1)
+                                    Color.clear.frame(height:36)
+                                }.padding(6).background(.background,in:RoundedRectangle(cornerRadius:28))
+                                    .scaleEffect(0.94+0.06*progress).offset(y:12*(1-progress))
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
                         VStack(alignment:.leading,spacing:10){
                             GeometryReader{card in
                                 ZStack(alignment:.top){
@@ -383,7 +398,7 @@ struct GuestDiscover:View {
                                         Label(keep ? "LIKE":"PASS",systemImage:keep ? "heart.fill":"xmark")
                                             .font(.title2.bold()).foregroundStyle(.white).padding(.horizontal,20).padding(.vertical,12)
                                             .background(keep ? Color(red:0.09,green:0.40,blue:0.28) : Color(red:0.62,green:0.19,blue:0.29),in:RoundedRectangle(cornerRadius:20))
-                                            .padding(16).accessibilityHidden(true)
+                                            .padding(16).opacity(min(1,abs(offset.width)/80)).accessibilityHidden(true)
                                     }
                                 }.clipShape(RoundedRectangle(cornerRadius:20))
                                     .contentShape(Rectangle())
@@ -416,6 +431,7 @@ struct GuestDiscover:View {
                                         }else{withAnimation(reduceMotion ? nil:.spring()){offset = .zero}}
                                     })
                             .offset(x:reduceMotion ? 0:offset.width).rotationEffect(.degrees(reduceMotion ? 0:Double(max(-18,min(18,offset.width/max(1,viewport.size.width)*12)))))
+                        }
                     }else if busy || paging {
                         GuestLoadingCard()
                     }else {
