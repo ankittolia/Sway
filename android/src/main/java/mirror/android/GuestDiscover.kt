@@ -58,7 +58,7 @@ import java.util.Currency
 private const val guestOrigin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
 private val guestCategories = listOf("all","jackets","shirts","t-shirts","hoodies","sweaters","pants","shorts","skirts","dresses","jumpsuits")
 
-private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val cents:Long,val currency:String,val rating:Double?,val reviews:Int,val tryId:String?,val receivedAt:Long=System.currentTimeMillis()){
+internal data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val cents:Long,val currency:String,val rating:Double?,val reviews:Int,val tryId:String?,val receivedAt:Long=System.currentTimeMillis()){
     // Expire price separately from the look so paging and saves never reset every five minutes.
     fun withoutExpiredPrice(now:Long)=if(currency.isNotEmpty()&&now-receivedAt>=300_000)copy(price="Check price at retailer",cents=0,currency="")else this
     fun metadataExpired(now:Long)=now-receivedAt>=82_800_000 // 23h, below the provider's 24h limit
@@ -179,21 +179,22 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     return result
 }
-@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredCategory:String="All",preferredBudgetCents:Int=15000){
+@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,onExplore:()->Unit={}){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
     var draft by remember{mutableStateOf(GuestFilters())}
     val brands=remember{mutableStateListOf("Adidas","Abercrombie & Fitch","American Eagle","ASOS","Banana Republic","Calvin Klein","Carhartt","COS","Diesel","Everlane","Fossil","Gap","Guess","H&M","Hugo Boss","J.Crew","Levi’s","Lululemon","Mango","Michael Kors","Nike","Old Navy","Patagonia","Polo Ralph Lauren","Puma","Reebok","Tommy Hilfiger","Uniqlo","Urban Outfitters","Versace","Zara")}
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
-    var filters by remember{mutableStateOf(false)};var showSaved by remember{mutableStateOf(false)}
+    var filters by remember{mutableStateOf(false)};var localSaved by remember{mutableStateOf(false)}
+    val showSaved=collectionOnly||localSaved
     var gridMode by remember{mutableStateOf(false)};val gridState=rememberLazyGridState()
     val imageSlots=remember{Semaphore(4)}
     var page by remember{mutableStateOf<GuestPage?>(null)};var applied by remember{mutableStateOf<Map<String,String>>(emptyMap())}
     var index by remember{mutableIntStateOf(0)};var busy by remember{mutableStateOf(false)};var status by remember{mutableStateOf("")}
     var job by remember{mutableStateOf<Job?>(null)};var generation by remember{mutableIntStateOf(0)}
     var paging by remember{mutableStateOf(false)};var attemptedCursor by remember{mutableStateOf<String?>(null)}
-    val retailers=remember{mutableStateMapOf<String,String>()};val saved=remember{mutableStateMapOf<String,GuestLook>()}
+    val retailers=remember{mutableStateMapOf<String,String>()}
     val context=LocalContext.current
     val tastePrefs=remember(context){context.getSharedPreferences("discover_style_v1",0)}
     val tasteHistory=remember{mutableStateListOf<GuestTasteVote>().apply{
@@ -300,7 +301,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     detail?.let{item->GuestProductDetails(item,item.id in saved,imageSlots,onClose={detail=null},onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h)}else{saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0)};persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={detail=null;selectedTry=item})}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){Text(if(showSaved)"Your collection" else if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(showSaved)"Your collection" else if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={if(collectionOnly)onExplore() else localSaved=!localSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
         if(!showSaved)TextButton(onClick=onSamples){Text("Test virtual try-on with samples")}
         if(showSaved){
             var showOutfits by remember{mutableStateOf(false)}
@@ -331,7 +332,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
 
             }else if(saved.isEmpty()){
                 Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
-                    Column(horizontalAlignment=Alignment.CenterHorizontally){Text("♡",fontSize=48.sp,color=MaterialTheme.colorScheme.primary);Text("Find something you love",style=MaterialTheme.typography.titleLarge);Text("Swipe right to save your favorites.");Button(onClick={showSaved=false}){Text("Explore looks")}}
+                    Column(horizontalAlignment=Alignment.CenterHorizontally){Text("♡",fontSize=48.sp,color=MaterialTheme.colorScheme.primary);Text("Find something you love",style=MaterialTheme.typography.titleLarge);Text("Swipe right to save your favorites.");Button(onClick={if(collectionOnly)onExplore() else localSaved=false}){Text("Explore looks")}}
                 }
             }else{
                 LazyVerticalGrid(columns=GridCells.Fixed(2),modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
