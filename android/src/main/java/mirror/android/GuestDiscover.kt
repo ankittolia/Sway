@@ -147,6 +147,13 @@ private fun outfitRole(look:GuestLook):Int{
         else->0
     }
 }
+private fun outfitCompatibility(a:GuestLook,b:GuestLook):Int{
+    val colors=setOf("black","white","gray","grey","navy","beige","cream","brown","red","pink","green","blue","yellow","purple","orange")
+    val neutrals=setOf("black","white","gray","grey","navy","beige","cream","brown")
+    val x=a.title.lowercase().split(guestWordSeparator).toSet().intersect(colors)
+    val y=b.title.lowercase().split(guestWordSeparator).toSet().intersect(colors)
+    return when{ x.isEmpty()||y.isEmpty()->0; x.any{it in neutrals}||y.any{it in neutrals}->3; x.intersect(y).isNotEmpty()->2; else->-1 }
+}
 private fun savedOutfit(looks:List<GuestLook>,rotation:Int):List<GuestLook>{
     val sorted=looks.sortedBy{it.id}
     val tops=sorted.filter{outfitRole(it)==1};val bottoms=sorted.filter{outfitRole(it)==2}
@@ -154,10 +161,11 @@ private fun savedOutfit(looks:List<GuestLook>,rotation:Int):List<GuestLook>{
     val separates=tops.isNotEmpty()&&bottoms.isNotEmpty()
     val base=if(separates && (dresses.isEmpty()||rotation%2==0)){
         val top=tops[(rotation/2)%tops.size]
-        val bottom=bottoms[(rotation/2+rotation%2)%bottoms.size]
+        val matches=bottoms.sortedByDescending{outfitCompatibility(top,it)}
+        val bottom=matches[(rotation/2/tops.size)%matches.size]
         listOf(top,bottom)
     }else if(dresses.isNotEmpty())listOf(dresses[(rotation/2)%dresses.size])else emptyList()
-    return if(base.isNotEmpty()&&layers.isNotEmpty())base+layers[rotation%layers.size] else base
+    return if(base.isNotEmpty()&&layers.isNotEmpty())base+layers.sortedByDescending{layer->base.sumOf{outfitCompatibility(it,layer)}}[rotation%layers.size] else base
 }
 private data class GuestTasteVote(val id:String,val tags:Set<String>,val keep:Boolean)
 private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budgetCents:Int,history:List<GuestTasteVote>):List<GuestLook>{
@@ -317,6 +325,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             var outfitRotation by remember{mutableIntStateOf(0)}
             val outfit=savedOutfit(saved.values.toList(),outfitRotation)
             Text("Outfit builder",style=MaterialTheme.typography.titleLarge)
+            Text("Mix saved pieces with color-aware suggestions.",style=MaterialTheme.typography.bodySmall)
             if(outfit.isEmpty())Text("Save a top and bottom, or a dress, to build an outfit.")
             else{
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
