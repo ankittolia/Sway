@@ -51,9 +51,9 @@ import mirror.Product
 import mirror.TryOnQueue
 import mirror.TryOnResult
 
-private val ink = Color(0xFF141A18)
-private val lime = Color(0xFFE6CC9F)
-private val ivory = Color(0xFFF8F5EF)
+private val ink = Color(0xFF19151F)
+private val lime = Color(0xFFFF9AC4)
+private val ivory = Color(0xFFFFF8FA)
 private val feeds = listOf("For You", "Trending", "New", "Deals")
 private val destinations = listOf("Discover", "Stylist", "Mirror", "Collection", "You")
 
@@ -162,12 +162,12 @@ class MainActivity : ComponentActivity() {
     val saved = remember(revision) { session.saved() }
     val haptic = LocalHapticFeedback.current
     val bg = if (light) ivory else ink
-    val panel = if (light) Color(0xFFEEE8DD) else Color(0xFF232D29)
+    val panel = if (light) Color(0xFFFFFFFF) else Color(0xFF28212F)
     val fg = if (light) ink else ivory
-    val accent = if (light) Color(0xFF294B3D) else lime
+    val accent = if (light) Color(0xFFAD235D) else lime
     val onAccent = if (light) Color.White else ink
-    val muted = if(light) Color(0xFF565E54) else Color(0xFFB9C3BA)
-    val selection = if(light) Color(0xFFDAE6D9) else Color(0xFF394942)
+    val muted = if(light) Color(0xFF685D6A) else Color(0xFFCDC1D0)
+    val selection = if(light) Color(0xFFFCE0EB) else Color(0xFF543048)
     val scheme = if(light) lightColorScheme(primary=accent,onPrimary=onAccent,background=bg,onBackground=fg,surface=panel,onSurface=fg,onSurfaceVariant=muted,secondaryContainer=selection,onSecondaryContainer=fg,surfaceVariant=panel,outline=muted) else darkColorScheme(primary=accent,onPrimary=onAccent,background=bg,onBackground=fg,surface=panel,onSurface=fg,onSurfaceVariant=muted,secondaryContainer=selection,onSecondaryContainer=fg,surfaceVariant=panel,outline=muted)
     MaterialTheme(colorScheme=scheme, shapes=Shapes(small=RoundedCornerShape(12.dp),medium=RoundedCornerShape(20.dp),large=RoundedCornerShape(28.dp))) {
         Scaffold(containerColor=bg, bottomBar={
@@ -183,7 +183,7 @@ class MainActivity : ComponentActivity() {
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Text("sway.",fontSize=34.sp,fontWeight=FontWeight.Bold,color=fg)
+                    Text("sway.",fontSize=32.sp,fontWeight=FontWeight.Bold,color=accent)
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick={light=!light;prefs.edit().putBoolean("light",light).apply()}) { SwayIcon(if(light) "moon" else "sun",accent,Modifier.size(24.dp),if(light) "Dark theme" else "Light theme") }
                     TextButton(onClick={destination="Collection"}) { SwayIcon("heart",accent,Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text(retailerFavorites.size.toString()) }
