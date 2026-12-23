@@ -228,6 +228,7 @@ struct GuestDiscover:View {
     @State private var showOutfits=false
     @State private var outfitRotation=0
     @State private var selectedTry:GuestLook?
+    @State private var detail:GuestLook?
     @State private var photos:[URL:UIImage]=[:]
     @State private var unavailable=Set<URL>()
     @State private var work:Task<Void,Never>?
@@ -300,7 +301,7 @@ struct GuestDiscover:View {
                     else{
                         HStack(alignment:.top,spacing:8){
                             ForEach(outfit){item in
-                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id)},onTry:{selectedTry=item})
+                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id)},onTry:{selectedTry=item},onDetails:{detail=item})
                                     .frame(maxWidth:.infinity)
                             }
                         }
@@ -316,7 +317,7 @@ struct GuestDiscover:View {
                     }else{
                         LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:14){
                             ForEach(saved.values.sorted{$0.title<$1.title}){item in
-                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)};persistTaste()},onTry:{selectedTry=item})
+                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)};persistTaste()},onTry:{selectedTry=item},onDetails:{detail=item})
                             }
                         }
                     }
@@ -347,7 +348,7 @@ struct GuestDiscover:View {
                                 GuestGridCard(item:item,saved:saved[item.id] != nil,onSave:{
                                     if saved[item.id] != nil{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
                                     else{saved[item.id]=item;tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>200{tasteHistory.removeFirst()}};persistTaste()
-                                },onTry:{selectedTry=item}).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
+                                },onTry:{selectedTry=item},onDetails:{detail=item}).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
                                     guard nearTail.contains(item.id),let cursor=page?.cursor,cursor != attemptedCursor else{return}
                                     do{try await Task.sleep(for:.milliseconds(550))}catch{return}
                                     if gridMode && !showSaved && page?.cursor==cursor && cursor != attemptedCursor{search(next:true)}
@@ -385,7 +386,7 @@ struct GuestDiscover:View {
                                     .contentShape(Rectangle())
                                     .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:look.image.map{photos[$0] != nil} ?? false)
                                     
-                            }.frame(height:max(150,min(viewport.size.width*1.25,viewport.size.height-260)))
+                            }.frame(height:max(150,min(viewport.size.width*1.25,viewport.size.height-260))).onTapGesture{detail=look}
                             Text(look.title).font(.system(size:22,design:.serif)).lineLimit(2);Text(look.seller+" · "+look.price).font(.subheadline).lineLimit(1)
                             if let rating=look.rating,look.reviews>0{Text("★ \(rating,specifier:"%.1f") · \(look.reviews) reviews").font(.caption).foregroundStyle(.secondary)}
                             HStack{
@@ -450,6 +451,7 @@ struct GuestDiscover:View {
                 }
                 let refreshed=saved.filter{!$0.value.metadataExpired(at:now)}.mapValues{$0.withoutExpiredPrice(at:now)}
                 if refreshed != saved{saved=refreshed}
+                if let item=detail{if item.metadataExpired(at:now){detail=nil}else{let updated=item.withoutExpiredPrice(at:now);if updated != item{detail=updated}}}
                 if let item=selectedTry{
                     if item.metadataExpired(at:now){selectedTry=nil}
                     else{let updated=item.withoutExpiredPrice(at:now);if updated != item{selectedTry=updated}}
@@ -471,6 +473,12 @@ struct GuestDiscover:View {
             }
         }
         .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];saved=[:];tasteHistory=[];retailers=[:];showSaved=false}
+        .sheet(item:$detail){item in
+            GuestProductDetails(item:item,saved:saved[item.id] != nil,onSave:{
+                if saved[item.id] != nil{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
+                else{saved[item.id]=item;tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>200{tasteHistory.removeFirst()}};persistTaste()
+            },onTry:{detail=nil;Task{@MainActor in try? await Task.sleep(for:.milliseconds(350));selectedTry=item}})
+        }
         .sheet(item:$selectedTry){item in
             #if DEBUG
             NavigationStack {
@@ -579,12 +587,13 @@ private struct GuestGridCard:View{
     let saved:Bool
     let onSave:()->Void
     let onTry:()->Void
+    let onDetails:()->Void
     @State private var photo:UIImage?
     @State private var complete=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View{
         VStack(alignment:.leading,spacing:5){
-            Link(destination:item.link){
+            Button(action:onDetails){
                 ZStack{
                     Color.secondary.opacity(0.12)
                     if let photo{Image(uiImage:photo).resizable().scaledToFit().transition(.opacity)}
@@ -592,9 +601,9 @@ private struct GuestGridCard:View{
                     else{ProgressView().tint(.accentColor).accessibilityLabel("Loading photo")}
                 }.aspectRatio(4.0/5.0,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:16))
                     .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:photo != nil)
-            }.accessibilityLabel(item.title)
+            }.buttonStyle(.plain).accessibilityLabel(item.title)
             Text(item.seller).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Link(destination:item.link){Text(item.title).font(.subheadline).lineLimit(2).foregroundStyle(.primary)}
+            Button(action:onDetails){Text(item.title).font(.subheadline).lineLimit(2).foregroundStyle(.primary)}
             HStack{Text(item.price).font(.subheadline);Spacer();Button(action:onSave){Image(systemName:saved ? "heart.fill":"heart").frame(minWidth:44,minHeight:44)}.buttonStyle(.plain).accessibilityLabel(saved ? "Remove saved look":"Save look")}
             if item.tryId != nil {Button("Try on",action:onTry).buttonStyle(.bordered)}
         }
@@ -607,3 +616,31 @@ private struct GuestGridCard:View{
 }
 
 
+
+private struct GuestProductDetails:View{
+    let item:GuestLook
+    let saved:Bool
+    let onSave:()->Void
+    let onTry:()->Void
+    @State private var photo:UIImage?
+    @State private var complete=false
+    @Environment(\.dismiss) private var dismiss
+    var body:some View{
+        NavigationStack{
+            ScrollView{
+                VStack(alignment:.leading,spacing:14){
+                    ZStack{Color.secondary.opacity(0.1);if let photo{Image(uiImage:photo).resizable().scaledToFit()}else if complete{Text("Photo unavailable")}else{ProgressView()}}.aspectRatio(4.0/5.0,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:24))
+                    Text(item.seller).font(.subheadline).foregroundStyle(.secondary)
+                    Text(item.title).font(.system(size:28,design:.serif))
+                    Text(item.price).font(.title2.bold())
+                    if !item.options.isEmpty{Text(item.options)}
+                    if let rating=item.rating,item.reviews>0{Text("★ \(rating,specifier:"%.1f") · \(item.reviews) reviews")}
+                    Button(action:onSave){Label(saved ? "Saved · Remove":"Save to collection",systemImage:saved ? "heart.fill":"heart").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
+                    if item.tryId != nil{Button(action:onTry){Text("Try on me").frame(maxWidth:.infinity)}.buttonStyle(.bordered)}
+                    Link(destination:item.link){Text("Shop this look").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent)
+                    Text("Check current price and availability at the retailer.").font(.caption).foregroundStyle(.secondary)
+                }.padding(20)
+            }.navigationTitle("The details").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){dismiss()}}}
+        }.task(id:item.image){if let url=item.image{photo=await loadGuestPhoto(url,width:900)};complete=true}
+    }
+}

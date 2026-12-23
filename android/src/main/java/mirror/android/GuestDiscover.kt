@@ -213,6 +213,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         tastePrefs.edit().putString("votes",rows.joinToString("\n")).apply()
     }
     var selectedTry by remember{mutableStateOf<GuestLook?>(null)}
+    var detail by remember{mutableStateOf<GuestLook?>(null)}
     val photos=remember{mutableStateMapOf<String,ImageBitmap>()};val unavailable=remember{mutableStateMapOf<String,Boolean>()}
     fun load(next:Boolean=false){
         if(busy || (next&&paging))return
@@ -257,6 +258,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 if(item.metadataExpired(now))saved.remove(item.id)
                 else item.withoutExpiredPrice(now).let{if(it!=item)saved[item.id]=it}
             }
+            detail?.let{item->if(item.metadataExpired(now))detail=null else detail=item.withoutExpiredPrice(now)}
             selectedTry?.let{item->if(item.metadataExpired(now))selectedTry=null else item.withoutExpiredPrice(now).let{if(it!=item)selectedTry=it}}
             if(page?.looks.isNullOrEmpty()&&saved.isEmpty())retailers.clear()
         }
@@ -295,6 +297,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()
         index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
+    detail?.let{item->GuestProductDetails(item,item.id in saved,imageSlots,onClose={detail=null},onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h)}else{saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0)};persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={detail=null;selectedTry=item})}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(showSaved)"Your collection" else if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
@@ -315,7 +318,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     outfit.forEach{item->key(item.id){
                         Column(Modifier.weight(1f)){
-                            GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id)},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})
+                            GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id)},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})
                         }
                     }}
                 }
@@ -332,7 +335,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 }
             }else{
                 LazyVerticalGrid(columns=GridCells.Fixed(2),modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-                    items(saved.values.toList().asReversed(),key={it.id}){item->GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
+                    items(saved.values.toList().asReversed(),key={it.id}){item->GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})}
                 }
             }
 
@@ -388,7 +391,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(gridMode){
                 val looks=page?.looks.orEmpty()
                 LazyVerticalGrid(columns=GridCells.Fixed(2),state=gridState,modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()} else {saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()}},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
+                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()} else {saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()}},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})}
                     if(busy || paging) item(span={GridItemSpan(maxLineSpan)}){GuestLoadingBar(if(paging)"Finding more looks…" else "Finding your next looks…")}
                     if(busy&&looks.isEmpty())items(4){GuestLoadingCard(showDetails=true)}
                     if(!busy&&!paging) item(span={GridItemSpan(maxLineSpan)}){
@@ -427,7 +430,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                     Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){
                             val photo=current.image?.let{photos[it]}
-                            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+                            Box(Modifier.fillMaxSize().clickable{detail=current},contentAlignment=Alignment.Center){
                                 key(current.id){Crossfade(targetState=photo,label="retailerPhoto"){bitmap->
                                     if(bitmap!=null)Image(bitmap,current.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
                                     else if(current.image==null || unavailable[current.image]==true)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text("Retailer photo unavailable")}
@@ -486,7 +489,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
 }
 
-@Composable private fun GuestGridCard(item:GuestLook,saved:Boolean,slots:Semaphore,onSave:()->Unit,onShop:()->Unit,onTry:()->Unit){
+@Composable private fun GuestGridCard(item:GuestLook,saved:Boolean,slots:Semaphore,onSave:()->Unit,onShop:()->Unit,onTry:()->Unit,onDetails:()->Unit){
     var photo by remember(item.image){mutableStateOf<ImageBitmap?>(null)}
     var complete by remember(item.image){mutableStateOf(false)}
     LaunchedEffect(item.image){
@@ -495,7 +498,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         complete=true
     }
     Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
-        Box(Modifier.fillMaxWidth().aspectRatio(4f/5f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick=onShop),contentAlignment=Alignment.Center){
+        Box(Modifier.fillMaxWidth().aspectRatio(4f/5f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick=onDetails),contentAlignment=Alignment.Center){
             Crossfade(targetState=photo,label="gridPhoto"){bitmap->
                 if(bitmap!=null)Image(bitmap,item.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
                 else if(complete)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text("Photo unavailable",style=MaterialTheme.typography.labelSmall)}
@@ -503,7 +506,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             }
         }
         Text(item.seller,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-        Text(item.title,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.clickable(onClick=onShop))
+        Text(item.title,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.clickable(onClick=onDetails))
         Row(verticalAlignment=Alignment.CenterVertically){Text(item.price,modifier=Modifier.weight(1f));TextButton(onClick=onSave){Text(if(saved)"Saved" else "Save")}}
         if(item.tryId!=null)OutlinedButton(onClick=onTry,modifier=Modifier.fillMaxWidth()){Text("Try on")}
     }
@@ -569,3 +572,24 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
 }
 
+
+@Composable private fun GuestProductDetails(item:GuestLook,saved:Boolean,slots:Semaphore,onClose:()->Unit,onSave:()->Unit,onShop:()->Unit,onTry:()->Unit){
+    var photo by remember(item.image){mutableStateOf<ImageBitmap?>(null)}
+    var complete by remember(item.image){mutableStateOf(false)}
+    LaunchedEffect(item.image){try{item.image?.let{photo=slots.withPermit{guestImageFor(it,900)}}}catch(e:CancellationException){throw e}catch(_:Exception){};complete=true}
+    ModalBottomSheet(onDismissRequest=onClose){
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically){Text("The details",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f));TextButton(onClick=onClose){Text("Done")}}
+            Box(Modifier.fillMaxWidth().aspectRatio(4f/5f).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){photo?.let{Image(it,item.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)}?:if(complete)Text("Photo unavailable")else CircularProgressIndicator()}
+            Text(item.seller,style=MaterialTheme.typography.labelLarge)
+            Text(item.title,fontFamily=FontFamily.Serif,fontSize=28.sp)
+            Text(item.price,style=MaterialTheme.typography.titleLarge)
+            if(item.options.isNotBlank())Text(item.options)
+            if(item.rating!=null&&item.reviews>0)Text("★ ${item.rating} · ${item.reviews} reviews")
+            OutlinedButton(onClick=onSave,modifier=Modifier.fillMaxWidth()){Text(if(saved)"♥ Saved · Remove" else "♡ Save to collection")}
+            if(item.tryId!=null)OutlinedButton(onClick=onTry,modifier=Modifier.fillMaxWidth()){Text("Try on me")}
+            Button(onClick=onShop,modifier=Modifier.fillMaxWidth()){Text("Shop this look")}
+            Text("Check current price and availability at the retailer.",style=MaterialTheme.typography.bodySmall)
+        }
+    }
+}
