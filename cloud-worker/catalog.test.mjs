@@ -281,3 +281,26 @@ test('oversized, malformed and non-JSON 422 bodies retain generic error',async()
     assert.deepEqual(await res.json(),{error:'Catalog provider unavailable.',code:'CATALOG_SEARCH_RESPONSE_HTTP_422'});
   }
 });
+
+test('brand names combine with category and retailer filters without asserting an exact brand match',async()=>{
+  const w=createWorker(async(url,init)=>{
+    if(url.includes('access_token'))return Response.json({access_token:'test'});
+    const catalog=JSON.parse(init.body).params.arguments.catalog;
+    assert.equal(catalog.query,'H&M jackets');
+    assert.deepEqual(catalog.filters.shops,['merchant.example']);
+    assert.equal(catalog.pagination.cursor,'opaque+/=');
+    return Response.json(sample);
+  });
+  const query=new URLSearchParams({q:'H&M',category:'jackets',shop:'merchant.example',cursor:'opaque+/='});
+  const result=await w.fetch(guestReq(query.toString()),guestEnv);
+  assert.equal(result.status,200);
+});
+test('dedicated catalog approval does not expose try-on identifiers to guests',async()=>{
+  const fixture=structuredClone(sample);const p=fixture.result.structuredContent.products[0];
+  p.media[0].url='https://cdn.shopify.com/s/files/1/2/jacket.jpg?v=1';
+  const entry={id:'approved-jacket',product_id:p.id,variant_id:p.variants[0].id,seller_domain:p.variants[0].seller.domain,image_url:p.media[0].url,category:'tops',photo_type:'flat-lay',permission_ref:'test-permission',expires_at:'2099-01-01T00:00:00Z'};
+  const make=()=>createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(fixture));
+  const env={...guestEnv,SWAY_SAMPLE_ONLY:'true',SWAY_PROVIDER:'hf-dedicated',SWAY_BETA_ENABLED:'true',SWAY_BETA_CATALOG_TRY_ON_ENABLED:'true',HF_TOKEN:'hf_test',SWAY_APPROVED_GARMENTS:JSON.stringify([entry])};
+  const dev=await (await make().fetch(req(),env)).json();assert.equal(dev.products[0].offers[0].try_on_id,'approved-jacket');
+  const guest=await (await make().fetch(guestReq(),env)).json();assert.equal(guest.try_on_allowed,false);assert.equal(guest.products[0].offers[0].try_on_id,undefined);
+});
