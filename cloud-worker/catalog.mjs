@@ -40,17 +40,39 @@ function parse(url){
   const cursor=p.get('cursor');if(cursor!==null&&(!cursor||cursor.length>2048))fail(400,'Invalid cursor');
   return {query,filters,context:{address_country:'US'},pagination:{limit:Number(limit),...(cursor?{cursor}:{})}};
 }
-async function responseJson(res,max,auth=false){
-  if(!res.ok){
-    const type=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-    const suffix=auth&&res.status===403?(type==='text/html'?'_HTML':type==='application/json'||type?.endsWith('+json')?'_JSON':'_OTHER'):'';
-    try{await res.body?.cancel();}catch{}
-    fail(res.status===429?429:502,res.status===429?'Catalog busy. Try again later.':'Catalog provider unavailable.','HTTP_'+res.status+suffix);
-  }
+// Only published, fixed UCP error labels are exposed. Never forward free-form messages.
+const discoveryCodes=new Map([
+  ['invalid_profile_url','INVALID_PROFILE_URL'],
+  ['profile_unreachable','PROFILE_UNREACHABLE'],
+  ['profile_malformed','PROFILE_MALFORMED'],
+  ['version_unsupported','VERSION_UNSUPPORTED'],
+  ['capabilities_incompatible','CAPABILITIES_INCOMPATIBLE']
+]);
+async function boundedJson(res,max){
   if(!res.body)fail(502,'Empty catalog response','EMPTY_BODY');
   const reader=res.body.getReader(), decoder=new TextDecoder();let size=0,body='';
   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)fail(502,'Catalog response too large','BODY_LIMIT');body+=decoder.decode(value,{stream:true});}return JSON.parse(body+decoder.decode());}
   finally{await reader.cancel().catch(()=>{});}
+}
+async function responseJson(res,max,auth=false){
+  if(!res.ok){
+    const type=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    const isJson=type==='application/json'||type?.endsWith('+json');
+    let suffix=auth&&res.status===403?(type==='text/html'?'_HTML':isJson?'_JSON':'_OTHER'):'';
+    if(!auth&&[400,422,424].includes(res.status)&&isJson){
+      // Bounded parse for protocol negotiation errors; unknown/malformed bodies retain HTTP status.
+      try{
+        const data=await boundedJson(res,16_000);
+        const label=data?.jsonrpc==='2.0'&&data.id===1&&data.error?.code===-32001
+          ?discoveryCodes.get(data.error.data?.code):null;
+        if(label)suffix='_'+label;
+      }catch{}
+    }else{
+      try{await res.body?.cancel();}catch{}
+    }
+    fail(res.status===429?429:502,res.status===429?'Catalog busy. Try again later.':'Catalog provider unavailable.','HTTP_'+res.status+suffix);
+  }
+  return boundedJson(res,max);
 }
 function safeUrl(s){try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&s.length<=4096?s:null;}catch{return null;}}
 const str=(v,max=300)=>typeof v==='string'&&v.length<=max?v:null;

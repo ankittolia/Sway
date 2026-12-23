@@ -14,10 +14,20 @@ test('disabled or missing config and unauthorized access do not contact provider
 });
 test('public profile and health disclose no credentials',async()=>{
   const w=createWorker(noCalls);
-  const profile=await (await w.fetch(new Request('https://sway.test/.well-known/ucp'),config)).json();
+  const profileResponse=await w.fetch(new Request('https://sway.test/.well-known/ucp'),config);
+  assert.equal(profileResponse.status,200);
+  assert.equal(profileResponse.headers.get('Content-Type'),'application/json');
+  assert.equal(profileResponse.headers.get('Cache-Control'),'public, max-age=300');
+  const profile=await profileResponse.json();
+  const head=await w.fetch(new Request('https://sway.test/.well-known/ucp',{method:'HEAD'}),config);
+  assert.equal(head.status,200);
+  assert.equal(head.headers.get('Cache-Control'),profileResponse.headers.get('Cache-Control'));
+  assert.equal(await head.text(),'');
   assert.equal(profile.ucp.version,'2026-08-25');
   assert.ok(profile.ucp.capabilities['dev.shopify.catalog.global']);
-  const health=await (await w.fetch(new Request('https://sway.test/health'),config)).text();
+  const healthResponse=await w.fetch(new Request('https://sway.test/health'),config);
+  assert.equal(healthResponse.headers.get('Cache-Control'),'no-store');
+  const health=await healthResponse.text();
   assert.equal(JSON.parse(health).catalog,true);
   assert.ok(!health.includes(config.SHOPIFY_CLIENT_SECRET));
 });
@@ -237,5 +247,37 @@ test('403 token diagnostics classify only response format and do not expose upst
     });
     const res=await w.fetch(guestReq(),guestEnv);assert.equal(res.status,502);const body=await res.json();
     assert.equal(body.code,'CATALOG_AUTH_HTTP_403_'+suffix);assert.ok(!JSON.stringify(body).includes('secret provider body'));assert.equal(calls,1);
+  }
+});
+
+test('UCP discovery errors report only allowlisted fixed labels, never upstream content',async()=>{
+  const secret='private provider body / access token';
+  for(const [http,code,expected] of [
+    [400,'invalid_profile_url','HTTP_400_INVALID_PROFILE_URL'],
+    [422,'profile_malformed','HTTP_422_PROFILE_MALFORMED'],
+    [422,'version_unsupported','HTTP_422_VERSION_UNSUPPORTED'],
+    [424,'profile_unreachable','HTTP_424_PROFILE_UNREACHABLE'],
+    [422,secret,'HTTP_422']
+  ]){
+    const w=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'token'}):
+      Response.json({jsonrpc:'2.0',id:1,error:{code:-32001,message:secret,data:{code,content:secret}}},{status:http}));
+    const res=await w.fetch(req(),config);
+    assert.equal(res.status,502);
+    assert.equal(res.headers.get('Cache-Control'),'no-store');
+    const body=await res.json();
+    assert.equal(body.code,'CATALOG_SEARCH_RESPONSE_'+expected);
+    assert.ok(!JSON.stringify(body).includes(secret));
+  }
+});
+test('oversized, malformed and non-JSON 422 bodies retain generic error',async()=>{
+  for(const provider of [
+    ()=>new Response('x'.repeat(16001),{status:422,headers:{'Content-Type':'application/json'}}),
+    ()=>new Response('not JSON',{status:422,headers:{'Content-Type':'application/json'}}),
+    ()=>new Response('<html>private data</html>',{status:422,headers:{'Content-Type':'text/html'}})
+  ]){
+    const w=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'token'}):provider());
+    const res=await w.fetch(req(),config);
+    assert.equal(res.status,502);
+    assert.deepEqual(await res.json(),{error:'Catalog provider unavailable.',code:'CATALOG_SEARCH_RESPONSE_HTTP_422'});
   }
 });
