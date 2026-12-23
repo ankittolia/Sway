@@ -298,6 +298,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ ${saved.size}")}}
+        TextButton(onClick=onSamples){Text("Test virtual try-on with samples")}
         if(showSaved){
             var outfitRotation by remember{mutableIntStateOf(0)}
             val outfit=savedOutfit(saved.values.toList(),outfitRotation)
@@ -315,7 +316,6 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                     Text("Outfit total: "+java.text.NumberFormat.getCurrencyInstance(java.util.Locale.US).format(outfit.sumOf{it.cents}/100.0))
                 }else Text("Check current prices at retailers",style=MaterialTheme.typography.labelSmall)
                 if(outfit.none{it.tryId!=null})Text("Virtual try-on is available for approved garments only. Use sample garments to test.",style=MaterialTheme.typography.labelSmall)
-                TextButton(onClick=onSamples){Text("Test virtual try-on with samples")}
                 TextButton(onClick={outfitRotation=if(outfitRotation==Int.MAX_VALUE)0 else outfitRotation+1}){Text("Mix another outfit")}
             }
             TextButton(onClick={tasteHistory.clear();persistTaste()}){Text("Reset style preferences")}

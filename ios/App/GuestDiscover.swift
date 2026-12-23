@@ -287,6 +287,7 @@ struct GuestDiscover:View {
         ScrollView{
             VStack(alignment:.leading,spacing:12){
                 HStack{Text(gridMode ? "Discover":"For you").font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("\(saved.count)",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
+                Button("Test virtual try-on with samples",action:onSamples).buttonStyle(.bordered)
                 if showSaved{
                     let outfit=savedOutfit(Array(saved.values),rotation:outfitRotation)
                     Text("Outfit builder").font(.title2)
@@ -302,7 +303,6 @@ struct GuestDiscover:View {
                             Text("Outfit total: "+(Double(outfit.reduce(0){$0+$1.cents})/100).formatted(.currency(code:"USD")))
                         }else{Text("Check current prices at retailers").font(.caption)}
                         if outfit.allSatisfy({$0.tryId==nil}){Text("Virtual try-on is available for approved garments only. Use sample garments to test.").font(.caption)}
-                        Button("Test virtual try-on with samples",action:onSamples)
                         Button("Mix another outfit"){outfitRotation=outfitRotation==Int.max ? 0:outfitRotation+1}
                     }
                     Button("Reset style preferences"){tasteHistory=[];persistTaste()}
