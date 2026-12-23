@@ -156,6 +156,22 @@ struct GuestDiscover:View {
     @State private var draft=GuestFilters()
     @State private var gridMode=false
     @State private var tasteHistory:[GuestTasteVote]=[]
+    private func restoreTaste(){
+        tasteHistory=(UserDefaults.standard.stringArray(forKey:"discover_style_v1") ?? []).prefix(40).compactMap{row in
+            let parts=row.split(separator:"|",maxSplits:1)
+            guard parts.count==2,parts[0]=="1" || parts[0]=="0" else{return nil}
+            let tags=Set(parts[1].split(separator:",").map(String.init).filter{guestStyleTerms.contains($0)})
+            guard !tags.isEmpty else{return nil}
+            return GuestTasteVote(id:"",tags:tags,keep:parts[0]=="1")
+        }
+    }
+    private func persistTaste(){
+        let rows:[String]=tasteHistory.suffix(40).compactMap{vote in
+            let tags=vote.tags.filter{guestStyleTerms.contains($0)}.sorted()
+            return tags.isEmpty ? nil : (vote.keep ? "1":"0")+"|"+tags.joined(separator:",")
+        }
+        UserDefaults.standard.set(rows,forKey:"discover_style_v1")
+    }
     @State private var gridAnchor:String?
     @State private var page:GuestPage?
     @State private var index=0
@@ -212,13 +228,13 @@ struct GuestDiscover:View {
     private func vote(_ keep:Bool){
         guard !busy,let look else{return}
         if keep{saved[look.id]=look}
-        tasteHistory.append(GuestTasteVote(id:look.id,tags:guestTasteTags(look),keep:keep));if tasteHistory.count>40{tasteHistory.removeFirst()}
+        tasteHistory.append(GuestTasteVote(id:look.id,tags:guestTasteTags(look),keep:keep));if tasteHistory.count>40{tasteHistory.removeFirst()};persistTaste()
         offset = .zero;index+=1
         if let page{self.page=GuestPage(looks:Array(page.looks.prefix(index+1))+rankGuestLooks(Array(page.looks.dropFirst(index+1)),category:preferredCategory,budget:preferredBudgetCents,history:tasteHistory),cursor:page.cursor)}
         UIImpactFeedbackGenerator(style:.soft).impactOccurred()
         if (page?.looks.count ?? 0)-index <= 3,let cursor=page?.cursor,cursor != attemptedCursor{search(next:true)}
     }
-    private func undoVote(){if index>0{index-=1;if let look{saved.removeValue(forKey:look.id);if let h=tasteHistory.lastIndex(where:{$0.id==look.id}){tasteHistory.remove(at:h)}}}}
+    private func undoVote(){if index>0{index-=1;if let look{saved.removeValue(forKey:look.id);if let h=tasteHistory.lastIndex(where:{$0.id==look.id}){tasteHistory.remove(at:h)};persistTaste()}}}
     private var activeFilters:GuestFilters{GuestFilters(category:category,brand:brand,shop:shop,color:color,size:size,budget:budget)}
     private var filterSummary:String{
         [category=="all" ? "" : category.capitalized,brand,retailers[shop] ?? shop,size,color,budget.isEmpty ? "" : "≤ USD "+budget].filter{!$0.isEmpty}.joined(separator:" · ")
@@ -229,6 +245,7 @@ struct GuestDiscover:View {
             VStack(alignment:.leading,spacing:12){
                 HStack{Text(gridMode ? "Discover":"For you").font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("\(saved.count)",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
                 if showSaved{
+                    Button("Reset style preferences"){tasteHistory=[];persistTaste()}
                     if saved.isEmpty{Text("Save a look to revisit it here.")}
                     LazyVStack(alignment:.leading){
                         ForEach(saved.values.sorted{$0.title<$1.title}){item in
@@ -259,8 +276,8 @@ struct GuestDiscover:View {
                         LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],alignment:.leading,spacing:14){
                             ForEach(looks){item in
                                 GuestGridCard(item:item,saved:saved[item.id] != nil,onSave:{
-                                    if saved[item.id] != nil{saved.removeValue(forKey:item.id)}
-                                    else{saved[item.id]=item}
+                                    if saved[item.id] != nil{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
+                                    else{saved[item.id]=item;tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>40{tasteHistory.removeFirst()}};persistTaste()
                                 },onTry:{selectedTry=item}).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
                                     guard nearTail.contains(item.id),let cursor=page?.cursor,cursor != attemptedCursor else{return}
                                     do{try await Task.sleep(for:.milliseconds(550))}catch{return}
@@ -342,7 +359,7 @@ struct GuestDiscover:View {
         }
         }
         .task{
-            if page==nil && !busy{search()}
+            if page==nil && !busy{restoreTaste();search()}
             while !Task.isCancelled{
                 do{try await Task.sleep(for:.seconds(30))}catch{return}
                 let now=Date()
