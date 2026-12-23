@@ -11,6 +11,7 @@ struct SwayView: View {
     @State private var session = Session()
     @AppStorage("sway.discovery.v1") private var snapshot = ""
     @AppStorage("sway.light") private var light = false
+    @AppStorage("sway.welcome.seen.v1") private var welcomeSeen = false
     @State private var revision = 0
     @State private var destination = "Discover"
     @State private var feed = "For You"
@@ -81,6 +82,10 @@ struct SwayView: View {
                 .preferredColorScheme(light ? .light : .dark)
         }
         #endif
+        .sheet(isPresented:Binding(get:{!welcomeSeen},set:{if !$0{welcomeSeen=true}})){
+            SwayWelcome(initialCategory:category,initialBudget:budget,onSkip:{welcomeSeen=true},onFinish:{c,b in category=c;budget=b;session.updateCategory(value:c);session.updateBudget(cents:Int32(b*100));refresh();welcomeSeen=true})
+                .presentationDetents([.large]).tint(accent)
+        }
         .sheet(isPresented:$filters) {
             VStack(alignment:.leading,spacing:20) {
                 heading("Your budget")
@@ -280,3 +285,42 @@ private struct GarmentArt: View {
 }
 
 
+
+private struct SwayWelcome:View {
+    @State private var step=0
+    @State private var chosen:String
+    @State private var budget:Double
+    @State private var practiced=""
+    let onSkip:()->Void
+    let onFinish:(String,Double)->Void
+    init(initialCategory:String,initialBudget:Double,onSkip:@escaping ()->Void,onFinish:@escaping (String,Double)->Void){
+        _chosen=State(initialValue:initialCategory);_budget=State(initialValue:min(250,max(25,initialBudget)));self.onSkip=onSkip;self.onFinish=onFinish
+    }
+    var body:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:20){
+                HStack{if step>0{Button("Back"){step-=1}};Spacer();Button("Skip",action:onSkip)}
+                Text("sway.").font(.system(size:38,weight:.heavy)).foregroundStyle(.tint)
+                ProgressView(value:Double(step+1),total:3)
+                Text(["Find your kind of style","Make it yours","Swipe. Style. Repeat."][step]).font(.system(size:36,design:.serif))
+                if step==0{
+                    Label("Discover clothing you love.",systemImage:"sparkles")
+                    Label("Save favorites and build outfits.",systemImage:"heart")
+                    Text("No account or body photo needed to browse.").foregroundStyle(.secondary)
+                }else if step==1{
+                    Text("What would you like to explore?")
+                    ForEach(["All","Jackets","Shirts","Pants"],id:\.self){c in Button{chosen=c}label:{HStack{Text(c);Spacer();if chosen==c{Image(systemName:"checkmark.circle.fill")}}}.buttonStyle(.bordered)}
+                    Text("Preferred budget: $"+String(Int(budget)))
+                    Slider(value:$budget,in:25...250,step:5)
+                    Text("You can change these anytime.").foregroundStyle(.secondary)
+                }else{
+                    VStack(spacing:12){Image(systemName:"tshirt").font(.system(size:72));Text("Sample garment");Text(practiced.isEmpty ? "Choose pass or save":practiced)}.frame(maxWidth:.infinity).padding(24).background(.thinMaterial,in:RoundedRectangle(cornerRadius:20))
+                    .gesture(DragGesture(minimumDistance:30).onEnded{v in if abs(v.translation.width)>abs(v.translation.height) && abs(v.translation.width)>60{practiced=v.translation.width>0 ? "Saved":"Passed"}})
+                    HStack{Button("× Pass"){practiced="Passed"}.buttonStyle(.bordered);Spacer();Button("♡ Save"){practiced="Saved"}.buttonStyle(.borderedProminent)}
+                    Text("Swipe left to pass, right to save. Try-on is optional.").foregroundStyle(.secondary)
+                }
+                Button(step==2 ? "Explore my style":"Continue"){if step<2{step+=1}else{onFinish(chosen,budget)}}.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
+            }.padding(28)
+        }
+    }
+}

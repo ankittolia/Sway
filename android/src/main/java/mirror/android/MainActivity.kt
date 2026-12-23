@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
     val session = remember { Session().apply { restore(prefs.getString("snapshot", "") ?: "") } }
     var revision by remember { mutableIntStateOf(0) }
     var destination by remember { mutableStateOf("Discover") }
+    var welcome by remember { mutableStateOf(!prefs.getBoolean("welcome_seen_v1",false)) }
+    fun dismissWelcome(){welcome=false;prefs.edit().putBoolean("welcome_seen_v1",true).apply()}
     val retailerFavorites=remember{mutableStateMapOf<String,GuestLook>()}
     var feed by remember { mutableStateOf("For You") }
     var light by remember { mutableStateOf(prefs.getBoolean("light", false)) }
@@ -170,6 +172,29 @@ class MainActivity : ComponentActivity() {
     val selection = if(light) Color(0xFFFCE0EB) else Color(0xFF543048)
     val scheme = if(light) lightColorScheme(primary=accent,onPrimary=onAccent,background=bg,onBackground=fg,surface=panel,onSurface=fg,onSurfaceVariant=muted,secondaryContainer=selection,onSecondaryContainer=fg,surfaceVariant=panel,outline=muted) else darkColorScheme(primary=accent,onPrimary=onAccent,background=bg,onBackground=fg,surface=panel,onSurface=fg,onSurfaceVariant=muted,secondaryContainer=selection,onSecondaryContainer=fg,surfaceVariant=panel,outline=muted)
     MaterialTheme(colorScheme=scheme, shapes=Shapes(small=RoundedCornerShape(12.dp),medium=RoundedCornerShape(20.dp),large=RoundedCornerShape(28.dp))) {
+        if(welcome){
+            var step by remember{mutableIntStateOf(0)}
+            var chosen by remember{mutableStateOf(category)}
+            var chosenBudget by remember{mutableStateOf(budget.coerceIn(25f,250f))}
+            var practiced by remember{mutableStateOf("")}
+            androidx.compose.material3.AlertDialog(onDismissRequest={dismissWelcome()},title={Text(listOf("Find your kind of style","Make it yours","Swipe. Style. Repeat.")[step],fontFamily=FontFamily.Serif,fontSize=30.sp)},text={
+                Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Text("Step ${step+1} of 3",color=accent)
+                    when(step){
+                        0->{Text("Discover clothing, save favorites and build outfits.");Text("No account or body photo needed to browse.",color=muted)}
+                        1->{Text("What would you like to explore?")
+                            listOf("All","Jackets","Shirts","Pants").chunked(2).forEach{pair->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){pair.forEach{c->FilterChip(selected=chosen==c,onClick={chosen=c},label={Text(c)})}}}
+                            Text("Preferred budget: $"+chosenBudget.toInt())
+                            Slider(value=chosenBudget,onValueChange={chosenBudget=it},valueRange=25f..250f,steps=44)
+                            Text("You can change these anytime.",color=muted)}
+                        else->{Text("Practice on a sample jacket")
+                            Surface(color=panel,shape=RoundedCornerShape(16.dp)){Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){SwayIcon("spark",accent,Modifier.size(48.dp));Text("Classic jacket");Text(practiced.ifEmpty{"Choose pass or save"},color=muted)}}
+                            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){OutlinedButton(onClick={practiced="Passed"}){Text("× Pass")};Button(onClick={practiced="Saved"}){Text("♡ Save")}}
+                            Text("Swipe left to pass, right to save. Try-on is optional.",color=muted)}
+                    }
+                }
+            },confirmButton={Button(onClick={if(step<2)step++ else{category=chosen;budget=chosenBudget;session.updateCategory(chosen);session.updateBudget((chosenBudget*100).toInt());refresh();dismissWelcome()}}){Text(if(step==2)"Explore my style" else "Continue")}},dismissButton={Row{if(step>0)TextButton(onClick={step--}){Text("Back")};TextButton(onClick={dismissWelcome()}){Text("Skip")}}})
+        }
         Scaffold(containerColor=bg, bottomBar={
             NavigationBar(containerColor=panel,contentColor=fg,tonalElevation=0.dp) {
                 destinations.forEachIndexed { i,name ->
