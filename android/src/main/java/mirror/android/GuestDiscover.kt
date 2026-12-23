@@ -276,9 +276,9 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         }
     }
     val current=page?.looks?.getOrNull(index)
-    // Only prefetch the current and next two photos; no disk cache or credentials.
-    LaunchedEffect(page,index,gridMode,showSaved){
-        val urls=if(gridMode||showSaved)emptyList() else page?.looks?.drop(index)?.take(3)?.mapNotNull{it.image}?.distinct().orEmpty()
+    // Keep the previous photo for undo, plus current and next two. Restart only when URLs change.
+    val urls=if(gridMode||showSaved)emptyList() else page?.looks?.drop((index-1).coerceAtLeast(0))?.take(if(index==0)3 else 4)?.mapNotNull{it.image}?.distinct().orEmpty()
+    LaunchedEffect(urls){
         photos.keys.toList().filter{it !in urls}.forEach{photos.remove(it)}
         unavailable.keys.toList().filter{it !in urls}.forEach{unavailable.remove(it)}
         coroutineScope {
