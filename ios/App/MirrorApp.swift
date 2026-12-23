@@ -11,6 +11,7 @@ struct SwayView: View {
     @State private var session = Session()
     @AppStorage("sway.discovery.v1") private var snapshot = ""
     @AppStorage("sway.light") private var light = false
+    @AppStorage("sway.welcome.seen.v1") private var welcomeSeen = false
     @State private var revision = 0
     @State private var destination = "Discover"
     @State private var feed = "For You"
@@ -81,6 +82,18 @@ struct SwayView: View {
                 .preferredColorScheme(light ? .light : .dark)
         }
         #endif
+        .sheet(isPresented:Binding(get:{!welcomeSeen},set:{if !$0{welcomeSeen=true}})){
+            VStack(alignment:.leading,spacing:20){
+                Text("sway.").font(.system(size:38,weight:.heavy)).foregroundStyle(accent)
+                Text("Meet your new style").font(.system(size:36,design:.serif))
+                Label("Swipe right to save, left to pass.",systemImage:"heart")
+                Label("Build outfits from your collection.",systemImage:"square.grid.2x2")
+                Label("Explore sample virtual try-on when available.",systemImage:"sparkles")
+                Text("No account or body photo needed to browse.").foregroundStyle(.secondary)
+                Button("Start exploring"){welcomeSeen=true}.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
+                Button("Skip"){welcomeSeen=true}.frame(maxWidth:.infinity)
+            }.padding(28).presentationDetents([.large]).tint(accent)
+        }
         .sheet(isPresented:$filters) {
             VStack(alignment:.leading,spacing:20) {
                 heading("Your budget")
