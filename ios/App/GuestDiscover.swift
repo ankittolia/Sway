@@ -139,6 +139,26 @@ private func guestTasteTags(_ look:GuestLook)->Set<String>{
 private func persistableTasteTag(_ tag:String)->Bool{
     guestStyleTerms.contains(tag) || affinityBrands.contains{"brand:"+$0==tag} || ["budget:under25","budget:25to50","budget:50to100","budget:100to200","budget:200plus"].contains(tag)
 }
+private func outfitRole(_ look:GuestLook)->Int{
+    let words=Set(look.title.lowercased().components(separatedBy:guestWordSeparator))
+    func has(_ terms:String...)->Bool{terms.contains{words.contains($0)||words.contains($0+"s")}}
+    if has("dress","jumpsuit"){return 4}
+    if has("jacket","coat","bomber","blazer"){return 3}
+    if has("pants","pant","trousers","trouser","jeans","shorts","skirt"){return 2}
+    if has("shirt","tee","t-shirt","hoodie","sweater","blouse","top"){return 1}
+    return 0
+}
+private func savedOutfit(_ looks:[GuestLook],rotation:Int)->[GuestLook]{
+    let sorted=looks.sorted{$0.id<$1.id}
+    let tops=sorted.filter{outfitRole($0)==1}, bottoms=sorted.filter{outfitRole($0)==2}
+    let dresses=sorted.filter{outfitRole($0)==4}, layers=sorted.filter{outfitRole($0)==3}
+    var base:[GuestLook]=[]
+    if !tops.isEmpty && !bottoms.isEmpty && (dresses.isEmpty || rotation%2==0){
+        base=[tops[(rotation/2)%tops.count],bottoms[(rotation/2+rotation%2)%bottoms.count]]
+    }else if !dresses.isEmpty{base=[dresses[(rotation/2)%dresses.count]]}
+    if !base.isEmpty && !layers.isEmpty{base.append(layers[rotation%layers.count])}
+    return base
+}
 private struct GuestTasteVote { let id:String;let tags:Set<String>;let keep:Bool }
 private func rankGuestLooks(_ looks:[GuestLook],category:String,budget:Int,history:[GuestTasteVote])->[GuestLook]{
     var weights:[String:Int]=[:]
@@ -205,6 +225,7 @@ struct GuestDiscover:View {
     @State private var retailers:[String:String]=[:]
     @State private var saved:[String:GuestLook]=[:]
     @State private var showSaved=false
+    @State private var outfitRotation=0
     @State private var selectedTry:GuestLook?
     @State private var photos:[URL:UIImage]=[:]
     @State private var unavailable=Set<URL>()
@@ -267,6 +288,13 @@ struct GuestDiscover:View {
             VStack(alignment:.leading,spacing:12){
                 HStack{Text(gridMode ? "Discover":"For you").font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("\(saved.count)",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
                 if showSaved{
+                    let outfit=savedOutfit(Array(saved.values),rotation:outfitRotation)
+                    Text("Outfit builder").font(.title2)
+                    if outfit.isEmpty{Text("Save a top and bottom, or a dress, to build an outfit.")}
+                    else{
+                        Text(outfit.map{$0.title}.joined(separator:" + ")).lineLimit(3)
+                        Button("Mix another outfit"){outfitRotation=outfitRotation==Int.max ? 0:outfitRotation+1}
+                    }
                     Button("Reset style preferences"){tasteHistory=[];persistTaste()}
                     if saved.isEmpty{Text("Save a look to revisit it here.")}
                     LazyVStack(alignment:.leading){
