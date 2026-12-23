@@ -43,7 +43,7 @@ import java.util.Currency
 import java.util.UUID
 
 private const val origin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
-private val categories = listOf("all","jackets","shirts","t-shirts","pants","hats","sunglasses","shoes","dresses")
+private val categories = listOf("all","jackets","shirts","t-shirts","hoodies","sweaters","pants","shorts","skirts","dresses","jumpsuits")
 
 private data class RetailLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val tryId:String?)
 private data class RetailPage(val looks:List<RetailLook>, val cursor:String?)

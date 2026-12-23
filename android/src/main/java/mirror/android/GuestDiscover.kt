@@ -54,7 +54,7 @@ import java.text.NumberFormat
 import java.util.Currency
 
 private const val guestOrigin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
-private val guestCategories = listOf("all","jackets","shirts","t-shirts","pants","hats","sunglasses","shoes","dresses")
+private val guestCategories = listOf("all","jackets","shirts","t-shirts","hoodies","sweaters","pants","shorts","skirts","dresses","jumpsuits")
 
 private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val cents:Long,val currency:String,val rating:Double?,val reviews:Int,val tryId:String?)
 // Commit only a deliberate horizontal drag across most of the card.
@@ -119,7 +119,7 @@ private suspend fun guestImageFor(value:String?,width:Int=1080):ImageBitmap?=wit
     guestBitmap(guestRequestBytes(displayUrl,8_000_000,expectImage=true))
 }
 // Lightweight local relevance model, not a real-time sales or trends feed.
-private val styleTerms=listOf("jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","sneakers","boots","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red")
+private val styleTerms=listOf("jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","hoodie","sweater","shorts","skirt","jumpsuit","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red")
 private val guestWordSeparator=Regex("[^a-z0-9-]+")
 private fun GuestLook.tasteTags():Set<String>{
     val words=(title+" "+options).lowercase().split(guestWordSeparator).toSet()
@@ -179,7 +179,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 index=(index-drop).coerceAtLeast(0)
                 applied=params-"cursor"
                 if(next&&combined.size==(previous?.looks?.size?:0)){attemptedCursor=page?.cursor;status="No new products on this page."}
-                else if(loaded.looks.isEmpty())status="No more matching products."
+                else if(loaded.looks.isEmpty())status=if(page?.cursor!=null)"No clothing matches on this page." else "No more matching clothing."
                 else if(index>=combined.size-drop)status="No new products. Try another category."
             }catch(e:CancellationException){throw e}catch(e:Exception){if(generation==id)status=(e as? IllegalStateException)?.message?:"Couldn't load products. Try again."}
             finally{if(generation==id){busy=false;paging=false}}
@@ -281,7 +281,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                     if(!busy&&!paging) item(span={GridItemSpan(maxLineSpan)}){
                         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
                             if(status.isNotBlank())Text(status) else if(looks.isEmpty())Text("No matching looks")
-                            if(page?.cursor!=null || looks.isEmpty())TextButton(onClick={load(page?.cursor!=null)}){Text(if(looks.isEmpty()||status.isNotBlank())"Try again" else "More looks")}
+                            if(page?.cursor!=null || looks.isEmpty())TextButton(onClick={load(page?.cursor!=null)}){Text(if(page?.cursor!=null)"More looks" else "Try again")}
                             else Text("You’re all caught up",style=MaterialTheme.typography.labelMedium)
                         }
                     }
@@ -336,7 +336,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                     OutlinedButton(enabled=!busy,onClick={vote(false)}){Text("✕ Pass")}
                     Button(enabled=!busy,onClick={vote(true)}){Text("♥ Like")}
                 }
-            }else if(busy || paging){GuestLoadingCard(showDetails=true)}else{Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text("Try again")};if(index>0)TextButton(onClick={undoVote()}){Text("Undo last choice")}}
+            }else if(busy || paging){GuestLoadingCard(showDetails=true)}else{Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text(if(page?.cursor!=null)"More looks" else "Try again")};if(index>0)TextButton(onClick={undoVote()}){Text("Undo last choice")}}
             if(status.isNotBlank()&&current!=null)Text(status)
             if(!busy&&!paging&&page?.cursor!=null&&current!=null)TextButton(onClick={load(true)}){Text("More looks")}
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Verify at checkout",fontSize=11.sp,modifier=Modifier.weight(1f));TextButton(onClick=onSamples){Text("Samples",fontSize=12.sp)}}

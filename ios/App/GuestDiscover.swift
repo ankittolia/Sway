@@ -8,7 +8,7 @@ private func guestUTF16Prefix(_ value:String,limit:Int)->String {
     for c in value {let units=String(c).utf16.count;if length+units>limit{break};result.append(c);length+=units}
     return result
 }
-private let guestCategories = ["all","jackets","shirts","t-shirts","pants","hats","sunglasses","shoes","dresses"]
+private let guestCategories = ["all","jackets","shirts","t-shirts","hoodies","sweaters","pants","shorts","skirts","dresses","jumpsuits"]
 private struct GuestFailure: LocalizedError {
     let message:String
     var errorDescription:String? { message }
@@ -111,7 +111,7 @@ private func loadGuestPhoto(_ url:URL,width:Int=1080) async -> UIImage? {
     guard url.host=="cdn.shopify.com",let data=try? await guestBytes(URLRequest(url:guestDisplayURL(url,width:width),timeoutInterval:12),limit:8_000_000,image:true),!Task.isCancelled else{return nil}
     return guestThumbnail(data)
 }
-private let guestStyleTerms=["jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","sneakers","boots","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red"]
+private let guestStyleTerms=["jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","hoodie","sweater","shorts","skirt","jumpsuit","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red"]
 private let guestWordSeparator=CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyz0123456789-").inverted
 private func guestTasteTags(_ look:GuestLook)->Set<String>{
     let words=Set((look.title+" "+look.options).lowercased().components(separatedBy:guestWordSeparator))
@@ -197,7 +197,7 @@ struct GuestDiscover:View {
                 page=GuestPage(looks:Array(combined.dropFirst(drop)),cursor:next && value.cursor==previous?.cursor ? nil:value.cursor)
                 index=max(0,index-drop);params.removeValue(forKey:"cursor");applied=params
                 if next && combined.count==(previous?.looks.count ?? 0){attemptedCursor=page?.cursor;status="No new products on this page."}
-                else if value.looks.isEmpty{status="No more matching products."}
+                else if value.looks.isEmpty{status=page?.cursor != nil ? "No clothing matches on this page." : "No more matching clothing."}
                 else if index>=combined.count-drop{status="No new products. Try another category."}
             }catch{if !Task.isCancelled,generation==id{status=(error as? GuestFailure)?.message ?? "Couldn't load products. Try again."}}
         }
@@ -263,7 +263,7 @@ struct GuestDiscover:View {
                         if busy || paging{GuestLoadingBar(label:paging ? "Finding more looks…":"Finding your next looks…")}
                         if !busy && !paging{
                             if !status.isEmpty{Text(status).font(.subheadline)}else if looks.isEmpty{Text("No matching looks")}
-                            if page?.cursor != nil || looks.isEmpty{Button(looks.isEmpty || !status.isEmpty ? "Try again":"More looks"){search(next:page?.cursor != nil)}.buttonStyle(.bordered)}
+                            if page?.cursor != nil || looks.isEmpty{Button(page?.cursor != nil ? "More looks":"Try again"){search(next:page?.cursor != nil)}.buttonStyle(.bordered)}
                             else{Text("You’re all caught up").font(.caption).foregroundStyle(.secondary)}
                         }
                     }else{
@@ -310,7 +310,7 @@ struct GuestDiscover:View {
                         GuestLoadingCard()
                     }else {
                         Text(status.isEmpty ? "No matching looks":status)
-                        Button("Try again"){search(next:page?.cursor != nil)}.buttonStyle(.borderedProminent)
+                        Button(page?.cursor != nil ? "More looks":"Try again"){search(next:page?.cursor != nil)}.buttonStyle(.borderedProminent)
                         if index>0{Button("Undo last choice"){undoVote()}}
                     }
                     if !status.isEmpty && look != nil{Text(status).font(.subheadline)}
