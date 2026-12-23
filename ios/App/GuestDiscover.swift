@@ -233,6 +233,7 @@ struct GuestDiscover:View {
     @State private var work:Task<Void,Never>?
     @State private var generation=UUID()
     @State private var offset=CGSize.zero
+    @State private var exiting=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var look:GuestLook? {guard let page,page.looks.indices.contains(index) else{return nil};return page.looks[index]}
     private var photoURLs:[URL] {guard !gridMode,!showSaved,let page else{return []};return Array(page.looks.dropFirst(index).prefix(3).compactMap(\.image))}
@@ -393,14 +394,24 @@ struct GuestDiscover:View {
                             }
                         }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24)).contentShape(Rectangle())
                             .simultaneousGesture(DragGesture(minimumDistance:20).onChanged{v in
-                                        guard !busy else{return}
+                                        guard !busy && !exiting else{return}
                                         offset=abs(v.translation.width)>abs(v.translation.height)*1.25 ? CGSize(width:v.translation.width,height:0) : .zero
                                     }.onEnded{v in
                                         let horizontal=abs(v.translation.width)>abs(v.translation.height)*1.25
-                                        if !busy && horizontal && (viewport.size.width-24)>0 && abs(v.translation.width)>=(viewport.size.width-24)*guestSwipeFraction{vote(v.translation.width>0)}
-                                        withAnimation(reduceMotion ? nil:.spring()){offset = .zero}
+                                        guard !exiting else{return}
+                                        if !busy && horizontal && (viewport.size.width-24)>0 && abs(v.translation.width)>=(viewport.size.width-24)*guestSwipeFraction{
+                                            let keep=v.translation.width>0
+                                            if reduceMotion{vote(keep)}else{
+                                                exiting=true
+                                                withAnimation(.easeOut(duration:0.18)){offset=CGSize(width:viewport.size.width*(keep ? 1.4 : -1.4),height:0)}
+                                                Task { @MainActor in
+                                                    try? await Task.sleep(for:.milliseconds(190))
+                                                    vote(keep);exiting=false
+                                                }
+                                            }
+                                        }else{withAnimation(reduceMotion ? nil:.spring()){offset = .zero}}
                                     })
-                            .offset(x:reduceMotion ? 0:offset.width*0.32).rotationEffect(.degrees(reduceMotion ? 0:Double(offset.width/90)))
+                            .offset(x:reduceMotion ? 0:offset.width).rotationEffect(.degrees(reduceMotion ? 0:Double(max(-18,min(18,offset.width/max(1,viewport.size.width)*12)))))
                     }else if busy || paging {
                         GuestLoadingCard()
                     }else {
@@ -423,7 +434,7 @@ struct GuestDiscover:View {
                     Spacer()
                     Button{vote(false)}label:{Label("Pass",systemImage:"xmark")}.buttonStyle(.bordered)
                     Button{vote(true)}label:{Label("Like",systemImage:"heart.fill")}.buttonStyle(.borderedProminent)
-                }.disabled(busy).padding(.vertical,6).background(.regularMaterial)
+                }.disabled(busy || exiting).padding(.vertical,6).background(.regularMaterial)
             }
         }
         }
