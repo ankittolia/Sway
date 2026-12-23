@@ -136,6 +136,29 @@ private fun GuestLook.tasteTags():Set<String>{
     return styleTerms.filter{it in words || (it+"s") in words}.toSet()+("seller:"+domain)+brandTags+priceTag
 }
 private fun persistableTasteTag(tag:String)=tag in styleTerms || affinityBrands.any{tag=="brand:"+it} || tag in listOf("budget:under25","budget:25to50","budget:50to100","budget:100to200","budget:200plus")
+private fun outfitRole(look:GuestLook):Int{
+    val words=look.title.lowercase().split(guestWordSeparator).toSet()
+    fun has(vararg terms:String)=terms.any{it in words || (it+"s") in words}
+    return when{
+        has("dress","jumpsuit")->4
+        has("jacket","coat","bomber","blazer")->3
+        has("pants","pant","trousers","trouser","jeans","shorts","skirt")->2
+        has("shirt","tee","t-shirt","hoodie","sweater","blouse","top")->1
+        else->0
+    }
+}
+private fun savedOutfit(looks:List<GuestLook>,rotation:Int):List<GuestLook>{
+    val sorted=looks.sortedBy{it.id}
+    val tops=sorted.filter{outfitRole(it)==1};val bottoms=sorted.filter{outfitRole(it)==2}
+    val dresses=sorted.filter{outfitRole(it)==4};val layers=sorted.filter{outfitRole(it)==3}
+    val separates=tops.isNotEmpty()&&bottoms.isNotEmpty()
+    val base=if(separates && (dresses.isEmpty()||rotation%2==0)){
+        val top=tops[(rotation/2)%tops.size]
+        val bottom=bottoms[(rotation/2+rotation%2)%bottoms.size]
+        listOf(top,bottom)
+    }else if(dresses.isNotEmpty())listOf(dresses[(rotation/2)%dresses.size])else emptyList()
+    return if(base.isNotEmpty()&&layers.isNotEmpty())base+layers[rotation%layers.size] else base
+}
 private data class GuestTasteVote(val id:String,val tags:Set<String>,val keep:Boolean)
 private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budgetCents:Int,history:List<GuestTasteVote>):List<GuestLook>{
     val weights=mutableMapOf<String,Int>()
@@ -276,6 +299,14 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ ${saved.size}")}}
         if(showSaved){
+            var outfitRotation by remember{mutableIntStateOf(0)}
+            val outfit=savedOutfit(saved.values.toList(),outfitRotation)
+            Text("Outfit builder",style=MaterialTheme.typography.titleLarge)
+            if(outfit.isEmpty())Text("Save a top and bottom, or a dress, to build an outfit.")
+            else{
+                Text(outfit.joinToString(" + "){it.title},maxLines=3,overflow=TextOverflow.Ellipsis)
+                TextButton(onClick={outfitRotation=if(outfitRotation==Int.MAX_VALUE)0 else outfitRotation+1}){Text("Mix another outfit")}
+            }
             TextButton(onClick={tasteHistory.clear();persistTaste()}){Text("Reset style preferences")}
             if(saved.isEmpty())Text("Save a look to revisit it here.")
             LazyColumn(Modifier.weight(1f).fillMaxWidth()){
