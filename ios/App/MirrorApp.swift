@@ -236,11 +236,11 @@ struct SwayView: View {
                 if let preview { Image(uiImage:preview).resizable().scaledToFit().frame(maxHeight:250) }
                 if photoError { Text("Unable to load photo. Try another.") }
                 PhotosPicker(selection:$photo,matching:.images) { Label("Choose body photo",systemImage:"photo") }.buttonStyle(.borderedProminent)
-                Button("Remove photo") { photo=nil;preview=nil }
+                Button("Remove photo") { photo=nil;preview=nil;tryOnSamplePhoto=nil }
                 Text("02 / Shopping preferences").font(.headline)
                 Text("Budget $\(Int(budget))")
                 Button("Edit filters") { filters=true }
-                Button("Reset preferences and photo",role:.destructive) { session.reset();syncControls();query="";photo=nil;preview=nil;refresh() }
+                Button("Reset preferences and photo",role:.destructive) { session.reset();syncControls();query="";photo=nil;preview=nil;tryOnSamplePhoto=nil;refresh() }
                 Text("Body measurements and appearance analysis are not connected yet.").font(.caption)
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
