@@ -3,6 +3,11 @@ import UIKit
 import ImageIO
 
 private let guestOrigin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
+private func guestUTF16Prefix(_ value:String,limit:Int)->String {
+    var result="",length=0
+    for c in value {let units=String(c).utf16.count;if length+units>limit{break};result.append(c);length+=units}
+    return result
+}
 private let guestCategories = ["all","jackets","shirts","t-shirts","pants","hats","sunglasses","shoes","dresses"]
 private struct GuestFailure: LocalizedError {
     let message:String
@@ -122,6 +127,9 @@ struct GuestDiscover:View {
     init(onSamples:@escaping ()->Void,preferredCategory:String="All",preferredBudgetCents:Int=15000){self.onSamples=onSamples;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents}
     @State private var query=""
     @State private var category="all"
+    @State private var brand=""
+    @State private var brandInput=""
+    @State private var brands=["Zara","H&M","Banana Republic","Old Navy"]
     @State private var shop=""
     @State private var size=""
     @State private var color=""
@@ -155,7 +163,8 @@ struct GuestDiscover:View {
         else{
             let dollars=Int(budget)
             if !budget.isEmpty && !(dollars.map{(1...99999).contains($0)} ?? false){status="Enter a valid whole-dollar budget.";return}
-            params=["q":String(query.prefix(120)),"category":category,"shop":shop,"size":String(size.prefix(40)),"color":String(color.prefix(40)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
+            let searchText=[brand,guestUTF16Prefix(query.trimmingCharacters(in:.whitespacesAndNewlines),limit:max(0,120-brand.utf16.count-(brand.isEmpty ? 0 : 1)))].filter{!$0.isEmpty}.joined(separator:" ")
+            params=["q":searchText,"category":category,"shop":shop,"size":String(size.prefix(40)),"color":String(color.prefix(40)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
             page=nil;index=0;photos=[:];unavailable=[];attemptedCursor=nil;gridAnchor=nil
         }
         work?.cancel();generation=UUID();let id=generation;busy = !next;paging=next;status=""
@@ -200,9 +209,13 @@ struct GuestDiscover:View {
                         HStack{Text(item.title+" · "+item.seller);Spacer();Link("Shop",destination:item.link);Button("Remove"){saved.removeValue(forKey:item.id)}}
                     }
                 }else{
-                    HStack{Image(systemName:"magnifyingglass");TextField("Find your next look",text:$query).submitLabel(.search).onSubmit{search()}}.padding(14).background(.secondary.opacity(0.12),in:Capsule()).disabled(busy)
+                    HStack{Image(systemName:"magnifyingglass");TextField("Search styles, colors or brands",text:$query).submitLabel(.search).onSubmit{search()}}.padding(14).background(.secondary.opacity(0.12),in:Capsule()).disabled(busy)
                     HStack{Button("Search"){search()}.buttonStyle(.borderedProminent);Button{filters=true}label:{Label("Filters",systemImage:"slider.horizontal.3")}.buttonStyle(.bordered);Spacer();Button{gridMode.toggle();if gridMode{gridAnchor=look?.id}else if let anchor=gridAnchor,let visible=page?.looks.firstIndex(where:{$0.id==anchor}){index=visible}}label:{Label(gridMode ? "Swipe":"Grid",systemImage:gridMode ? "rectangle.stack":"square.grid.2x2")}.buttonStyle(.bordered)}.disabled(busy)
                     ScrollView(.horizontal,showsIndicators:false){HStack{ForEach(guestCategories,id:\.self){c in chip(c.capitalized,selected:category==c){category=c;search()}}}}
+                    ScrollView(.horizontal,showsIndicators:false){HStack{
+                        chip("All brands",selected:brand.isEmpty){brand="";search()}
+                        ForEach(brands,id:\.self){value in chip(value,selected:brand==value){brand=value;search()}}
+                    }}
                     if !retailers.isEmpty{
                         ScrollView(.horizontal,showsIndicators:false){HStack{chip("All retailers",selected:shop.isEmpty){shop="";search()};ForEach(retailers.keys.sorted{(retailers[$0] ?? $0)<(retailers[$1] ?? $1)},id:\.self){domain in chip(retailers[domain] ?? domain,selected:shop==domain){shop=domain;search()}}}}
                     }
@@ -288,11 +301,22 @@ struct GuestDiscover:View {
         }
         .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];saved=[:];tasteHistory=[];retailers=[:];showSaved=false}
         .sheet(isPresented:$filters){
-            VStack(alignment:.leading,spacing:16){
+            ScrollView{VStack(alignment:.leading,spacing:16){
                 Text("Refine your looks").font(.title2.weight(.semibold))
+                Text("Brand searches").font(.headline)
+                Text("Browse one brand at a time. Search may include resale and related products.").font(.footnote).foregroundStyle(.secondary)
+                TextField("Find another brand",text:$brandInput)
+                Button("Add and select brand"){
+                    let value=guestUTF16Prefix(brandInput.trimmingCharacters(in:.whitespacesAndNewlines),limit:60)
+                    guard !value.isEmpty else{return}
+                    if let existing=brands.first(where:{$0.caseInsensitiveCompare(value) == .orderedSame}){brand=existing}
+                    else{if brands.count>=12{brands.remove(at:4)};brands.append(value);brand=value}
+                    brandInput="";filters=false;search()
+                }.disabled(brandInput.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                if !brand.isEmpty{Button("Clear brand: "+brand){brand="";filters=false;search()}}
                 TextField("Size",text:$size);TextField("Color",text:$color);TextField("Maximum USD",text:$budget).keyboardType(.numberPad)
                 Button("Show looks"){filters=false;search()}.buttonStyle(.borderedProminent)
-            }.padding(24).textFieldStyle(.roundedBorder).presentationDetents([.medium,.large])
+            }.padding(24).textFieldStyle(.roundedBorder)}.presentationDetents([.large])
         }
     }
     private func chip(_ title:String,selected:Bool,action:@escaping ()->Void)->some View{
