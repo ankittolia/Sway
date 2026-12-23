@@ -131,12 +131,12 @@ struct BetaTryOn: View {
     @State private var job: Task<Void,Never>?
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
-            Text("AI photo try-on").font(.title2)
-            Text("Sample-only beta. Use licensed or synthetic non-sensitive images.").font(.subheadline)
+            Text("Sample preview · Beta").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+            Text("Use licensed or synthetic non-sensitive sample images only.").font(.caption).foregroundStyle(.secondary)
             if let catalogTitle { Text(catalogTitle).font(.headline); Text("The approved retailer garment is resolved securely by SWAY.").font(.caption) }
             HStack {
-                PhotosPicker(selection:$personPick,matching:.images) { photoLabel("Person sample",data:person) }
-                if catalogId == nil { PhotosPicker(selection:$garmentPick,matching:.images) { photoLabel("Garment sample",data:garment) } }
+                PhotosPicker(selection:$personPick,matching:.images) { photoLabel("Person photo",data:person) }
+                if catalogId == nil { PhotosPicker(selection:$garmentPick,matching:.images) { photoLabel("Garment photo",data:garment) } }
             }.disabled(busy)
             if catalogId == nil {
             Picker("Garment category",selection:$category) {
@@ -147,7 +147,7 @@ struct BetaTryOn: View {
             }.pickerStyle(.segmented).disabled(busy)
             }
             Toggle("I have permission to use these non-sensitive sample images and send them to the cloud AI provider.",isOn:$consent).font(.footnote).disabled(busy)
-            Button("Try on") { generate() }.buttonStyle(.borderedProminent)
+            Button { generate() } label: { Label("Try it on",systemImage:"sparkles").font(.headline).frame(maxWidth:.infinity,minHeight:40) }.buttonStyle(.borderedProminent)
                 .disabled(busy || person == nil || (catalogId == nil && garment == nil) || !consent || result != nil)
             if busy { ProgressView("Creating your look…") }
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
@@ -174,11 +174,15 @@ struct BetaTryOn: View {
         return try betaJPEG(data)
     }
     private func photoLabel(_ title:String,data:Data?) -> some View {
-        VStack {
-            if let data, let image = UIImage(data:data) { Image(uiImage:image).resizable().scaledToFit().frame(height:100) }
-            else { Image(systemName:"photo").font(.title).frame(height:100) }
-            Text(title).font(.caption)
-        }.frame(maxWidth:.infinity)
+        VStack(spacing:8) {
+            ZStack {
+                RoundedRectangle(cornerRadius:16).fill(.secondary.opacity(0.10))
+                if let data, let image = UIImage(data:data) { Image(uiImage:image).resizable().scaledToFit().padding(4) }
+                else { Image(systemName:"plus").font(.largeTitle).foregroundStyle(Color.accentColor) }
+            }.aspectRatio(3.0/4.0,contentMode:.fit)
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(data == nil ? "Tap to add":"Tap to replace").font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth:.infinity).padding(8).background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:22))
     }
     private func generate() {
         guard let person, (catalogId != nil || garment != nil), consent, !busy else { return }
