@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
-                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites)
+                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,samplePhoto=preview,onSamplePhoto={preview=it;photo=null;consent=false})
                     "Samples" -> {
                         TextButton(onClick={destination="Discover"}){Text("Back to live discovery")}
                         if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Developer try-on tools",Modifier.weight(1f)); Text("→")}
@@ -361,7 +361,7 @@ class MainActivity : ComponentActivity() {
                             if(activeJob!=null) Text("Clearing discards local results and cancels waiting looks. An already sent request may still finish and count toward your allowance.",fontSize=12.sp)
                         }else Text("AI generation is available only in the development build.")
                     }
-                    "Collection" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,collectionOnly=true,onExplore={destination="Discover"})
+                    "Collection" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,collectionOnly=true,onExplore={destination="Discover"},samplePhoto=preview,onSamplePhoto={preview=it;photo=null;consent=false})
                     "Sample collection" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Your collection",fontSize=30.sp,fontFamily=FontFamily.Serif)
                         if(history.isNotEmpty()) TextButton(onClick={destination="Mirror";selectedResult=history.first();comparison="After"}){Text("View ${history.size} recent try-ons")}

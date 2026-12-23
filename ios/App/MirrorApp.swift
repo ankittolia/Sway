@@ -26,6 +26,7 @@ struct SwayView: View {
     @State private var offset = CGSize.zero
     @Namespace private var indicator
     private let feeds = ["For You","Trending","New","Deals"]
+    @State private var tryOnSamplePhoto:Data?
     @State private var retailerFavorites:[String:GuestLook]=[:]
     private let destinations = ["Discover","Stylist","Mirror","Collection","You"]
     private let icons = ["rectangle.stack","sparkles","viewfinder","heart","person.crop.circle"]
@@ -93,7 +94,7 @@ struct SwayView: View {
         Group {
                 switch name {
                 case "Discover":
-                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites) }
+                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,samplePhoto:$tryOnSamplePhoto) }
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
@@ -108,7 +109,7 @@ struct SwayView: View {
                             heading("Your fitting room")
                             Text("See a new look before you shop.").foregroundStyle(.secondary)
                             #if DEBUG
-                            BetaTryOn().padding(16).background(panel,in:RoundedRectangle(cornerRadius:20))
+                            BetaTryOn(samplePhoto:$tryOnSamplePhoto).padding(16).background(panel,in:RoundedRectangle(cornerRadius:20))
                             #else
                             Text("AI generation is available only in the development build.")
                             #endif
@@ -116,7 +117,7 @@ struct SwayView: View {
                         }
                     }
                 case "Collection":
-                    GuestDiscover(onSamples:{destination="Discover";showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,collectionOnly:true,onExplore:{showSamples=false;destination="Discover"})
+                    GuestDiscover(onSamples:{destination="Discover";showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,collectionOnly:true,onExplore:{showSamples=false;destination="Discover"},samplePhoto:$tryOnSamplePhoto)
                 case "Sample collection":
                     ScrollView {
                         VStack(alignment:.leading,spacing:14) {

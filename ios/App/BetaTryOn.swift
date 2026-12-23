@@ -117,9 +117,10 @@ private func betaJPEG(_ data:Data) throws -> Data {
 struct BetaTryOn: View {
     var catalogId:String? = nil
     var catalogTitle:String? = nil
-    init(catalogId:String?=nil,catalogTitle:String?=nil){self.catalogId=catalogId;self.catalogTitle=catalogTitle}
+    init(catalogId:String?=nil,catalogTitle:String?=nil,samplePhoto:Binding<Data?> = .constant(nil)){self.catalogId=catalogId;self.catalogTitle=catalogTitle;self._samplePhoto=samplePhoto}
     @State private var personPick: PhotosPickerItem?
     @State private var garmentPick: PhotosPickerItem?
+    @Binding var samplePhoto:Data?
     @State private var person: Data?
     @State private var garment: Data?
     @State private var result: UIImage?
@@ -156,12 +157,12 @@ struct BetaTryOn: View {
                 Text("Appearance preview, not measured fit.").font(.caption)
                 if let person, let original=UIImage(data:person) { Image(uiImage:original).resizable().scaledToFit().accessibilityLabel("Original sample photo") }
             }
-            Text("The cloud provider may retain uploads. Leaving clears local images but may not cancel server work.").font(.caption)
+            Text("The cloud provider may retain uploads. Your sample photo stays in this app session until removed. Leaving may not cancel server work.").font(.caption)
             Button("Clear images and result") {
-                personPick=nil; garmentPick=nil; person=nil; garment=nil; reset()
+                personPick=nil; garmentPick=nil; person=nil; samplePhoto=nil; garment=nil; reset()
             }.disabled(busy)
         }
-        .task(id:personPick) { person=nil; reset(); if let pick = personPick { do { let d = try await load(pick); try Task.checkCancellation(); person=d } catch is CancellationError {} catch { if !Task.isCancelled { message="Could not load sample image." } } } }
+        .task(id:personPick) { person=samplePhoto; reset(); if let pick = personPick { do { let d = try await load(pick); try Task.checkCancellation(); person=d;samplePhoto=d } catch is CancellationError {} catch { if !Task.isCancelled { message="Could not load sample image." } } } }
         .task(id:garmentPick) { garment=nil; reset(); if let pick = garmentPick { do { let d = try await load(pick); try Task.checkCancellation(); garment=d } catch is CancellationError {} catch { if !Task.isCancelled { message="Could not load sample image." } } } }
         .onChange(of:category) { _,_ in reset() }
         .onChange(of:photoType) { _,_ in reset() }

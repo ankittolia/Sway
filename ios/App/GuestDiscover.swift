@@ -184,7 +184,7 @@ struct GuestDiscover:View {
     let onSamples:()->Void
     var preferredCategory:String="All"
     var preferredBudgetCents:Int=15000
-    init(onSamples:@escaping ()->Void,preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,onExplore:@escaping ()->Void={}){self.onSamples=onSamples;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.onExplore=onExplore}
+    init(onSamples:@escaping ()->Void,preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
     @State private var query=""
     @State private var category="all"
     @State private var brand=""
@@ -224,6 +224,7 @@ struct GuestDiscover:View {
     @State private var status=""
     @State private var retailers:[String:String]=[:]
     @Binding var saved:[String:GuestLook]
+    @Binding var samplePhoto:Data?
     let collectionOnly:Bool
     let onExplore:()->Void
     @State private var localSaved=false
@@ -501,7 +502,7 @@ struct GuestDiscover:View {
         .sheet(item:$selectedTry){item in
             #if DEBUG
             NavigationStack {
-                ScrollView { BetaTryOn(catalogId:item.tryId,catalogTitle:item.title+" · "+item.seller+" · "+item.options).padding(20) }
+                ScrollView { BetaTryOn(catalogId:item.tryId,catalogTitle:item.title+" · "+item.seller+" · "+item.options,samplePhoto:$samplePhoto).padding(20) }
                     .navigationTitle("Your mirror")
                     .toolbar { ToolbarItem(placement:.cancellationAction){Button("Done"){selectedTry=nil}} }
             }

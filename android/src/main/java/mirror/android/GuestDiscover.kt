@@ -179,7 +179,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     return result
 }
-@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,onExplore:()->Unit={}){
+@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
@@ -299,7 +299,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     detail?.let{item->GuestProductDetails(item,item.id in saved,imageSlots,onClose={detail=null},onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h)}else{saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0)};persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={detail=null;selectedTry=item})}
-    selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
+    selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null},samplePhoto=samplePhoto,onSamplePhoto=onSamplePhoto)}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(showSaved)"Your collection" else if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=30.sp,modifier=Modifier.weight(1f));TextButton(onClick={if(collectionOnly)onExplore() else localSaved=!localSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
         
@@ -532,11 +532,11 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
 }
 
 
-@Composable private fun GuestCatalogMirror(item:GuestLook,onClose:()->Unit){
+@Composable private fun GuestCatalogMirror(item:GuestLook,onClose:()->Unit,samplePhoto:ImageBitmap?,onSamplePhoto:(ImageBitmap?)->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var source by remember{mutableStateOf<Uri?>(null)}
-    var person by remember{mutableStateOf<ImageBitmap?>(null)}
+    var person by remember{mutableStateOf(samplePhoto)}
     var result by remember{mutableStateOf<ImageBitmap?>(null)}
     var consent by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
@@ -556,6 +556,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                     decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
                 }.asImageBitmap()
             }
+            onSamplePhoto(person)
         }catch(e:CancellationException){throw e}catch(_:Exception){message="Could not load sample image."}
         finally{loading=false}
     }
@@ -567,6 +568,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             Text("Use a licensed or synthetic non-sensitive sample photo. The approved retailer image is resolved securely by SWAY.")
             person?.let{Image(it,"Original sample",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)}
             OutlinedButton(enabled=!busy&&!loading,onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text(if(person==null)"Choose sample photo" else "Replace sample photo")}
+            if(person!=null)TextButton(enabled=!busy&&!loading,onClick={person=null;source=null;result=null;consent=false;onSamplePhoto(null)}){Text("Remove sample photo")}
             if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
             Row(verticalAlignment=Alignment.CenterVertically){
                 Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!busy)
@@ -585,7 +587,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(busy)GuestLoadingBar("Creating your look…")
             message?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             result?.let{Image(it,"AI appearance preview",Modifier.fillMaxWidth().height(340.dp),contentScale=ContentScale.Fit)}
-            Text("Appearance only, not measured fit. The provider may retain uploads. Closing clears local images; it may not cancel server work.",style=MaterialTheme.typography.bodySmall)
+            Text("Appearance only, not measured fit. The provider may retain uploads. Your sample photo stays in this app session until removed. Closing may not cancel server work.",style=MaterialTheme.typography.bodySmall)
             TextButton(onClick=onClose){Text("Back to looks")}
         }
     }
