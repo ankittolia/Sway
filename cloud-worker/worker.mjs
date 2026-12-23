@@ -104,7 +104,11 @@ async function dedicatedPreview(person,garment,category,photoType,env,fetcher){
 export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher);return {async fetch(request,env){
   const path=new URL(request.url).pathname;
   if(request.method==='GET'&&path==='/dev/discover')return catalogPreview();
-  if(request.method==='GET'&&path==='/.well-known/ucp')return json(200,profile);
+  // Public, static capability metadata only. UCP requires public max-age >= 60.
+  // Keep the default no-store policy for every other response, including listings and photos.
+  if((request.method==='GET'||request.method==='HEAD')&&path==='/.well-known/ucp'){
+    return new Response(request.method==='HEAD'?null:JSON.stringify(profile),{status:200,headers:{...headers,'Cache-Control':'public, max-age=300','Content-Type':'application/json'}});
+  }
   if(request.method==='GET'&&(path==='/v1/catalog/search'||path==='/v1/discover'))return catalog(request,env,json,matches);
   if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),guest_catalog:guestCatalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
   if(path!=='/v1/try-on'||request.method!=='POST')return json(404,{error:'Not found'});
