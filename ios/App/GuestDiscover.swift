@@ -189,7 +189,7 @@ struct GuestDiscover:View {
     @State private var category="all"
     @State private var brand=""
     @State private var brandInput=""
-    @State private var brands=["Zara","H&M","Banana Republic","Old Navy"]
+    @State private var brands=["Adidas","Abercrombie & Fitch","American Eagle","ASOS","Banana Republic","Calvin Klein","Carhartt","COS","Diesel","Everlane","Fossil","Gap","Guess","H&M","Hugo Boss","J.Crew","Levi’s","Lululemon","Mango","Michael Kors","Nike","Old Navy","Patagonia","Polo Ralph Lauren","Puma","Reebok","Tommy Hilfiger","Uniqlo","Urban Outfitters","Versace","Zara"]
     @State private var shop=""
     @State private var size=""
     @State private var color=""
@@ -286,7 +286,7 @@ struct GuestDiscover:View {
         GeometryReader{viewport in
         ScrollView{
             VStack(alignment:.leading,spacing:12){
-                HStack{Text(gridMode ? "Discover":"For you").font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("\(saved.count)",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
+                HStack{Text(gridMode ? "Discover":"For you").font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
                 Button("Test virtual try-on with samples",action:onSamples).buttonStyle(.bordered)
                 if showSaved{
                     let outfit=savedOutfit(Array(saved.values),rotation:outfitRotation)
@@ -364,8 +364,7 @@ struct GuestDiscover:View {
                                         else if let url=look.image,!unavailable.contains(url){ProgressView().tint(.accentColor).accessibilityLabel("Loading retailer photo")}
                                         else{Text("Retailer photo unavailable").font(.caption).foregroundStyle(.secondary)}
                                     }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                                        .offset(x:reduceMotion ? 0:offset.width*0.32)
-                                        .rotationEffect(.degrees(reduceMotion ? 0:Double(offset.width/90)))
+                                        
                                     if offset.width != 0 {
                                         let keep=offset.width>0
                                         Label(keep ? "LIKE":"PASS",systemImage:keep ? "heart.fill":"xmark")
@@ -376,14 +375,7 @@ struct GuestDiscover:View {
                                 }.clipShape(RoundedRectangle(cornerRadius:20))
                                     .contentShape(Rectangle())
                                     .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:look.image.map{photos[$0] != nil} ?? false)
-                                    .simultaneousGesture(DragGesture(minimumDistance:20).onChanged{v in
-                                        guard !busy else{return}
-                                        offset=abs(v.translation.width)>abs(v.translation.height)*1.25 ? CGSize(width:v.translation.width,height:0) : .zero
-                                    }.onEnded{v in
-                                        let horizontal=abs(v.translation.width)>abs(v.translation.height)*1.25
-                                        if !busy && horizontal && card.size.width>0 && abs(v.translation.width)>=card.size.width*guestSwipeFraction{vote(v.translation.width>0)}
-                                        withAnimation(reduceMotion ? nil:.spring()){offset = .zero}
-                                    })
+                                    
                             }.frame(height:max(150,min(viewport.size.width*1.25,viewport.size.height-260)))
                             Text(look.title).font(.system(size:22,design:.serif)).lineLimit(2);Text(look.seller+" · "+look.price).font(.subheadline).lineLimit(1)
                             if let rating=look.rating,look.reviews>0{Text("★ \(rating,specifier:"%.1f") · \(look.reviews) reviews").font(.caption).foregroundStyle(.secondary)}
@@ -391,7 +383,16 @@ struct GuestDiscover:View {
                                 if look.tryId != nil {Button("Try on me"){selectedTry=look}.buttonStyle(.borderedProminent)}
                                 Link(destination:look.link){Text("Shop").frame(maxWidth:.infinity,minHeight:28)}.buttonStyle(.bordered)
                             }
-                        }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24))
+                        }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24)).contentShape(Rectangle())
+                            .simultaneousGesture(DragGesture(minimumDistance:20).onChanged{v in
+                                        guard !busy else{return}
+                                        offset=abs(v.translation.width)>abs(v.translation.height)*1.25 ? CGSize(width:v.translation.width,height:0) : .zero
+                                    }.onEnded{v in
+                                        let horizontal=abs(v.translation.width)>abs(v.translation.height)*1.25
+                                        if !busy && horizontal && (viewport.size.width-24)>0 && abs(v.translation.width)>=(viewport.size.width-24)*guestSwipeFraction{vote(v.translation.width>0)}
+                                        withAnimation(reduceMotion ? nil:.spring()){offset = .zero}
+                                    })
+                            .offset(x:reduceMotion ? 0:offset.width*0.32).rotationEffect(.degrees(reduceMotion ? 0:Double(offset.width/90)))
                     }else if busy || paging {
                         GuestLoadingCard()
                     }else {
@@ -476,14 +477,14 @@ struct GuestDiscover:View {
                         Text("Brand search may include resale and related products.").font(.footnote).foregroundStyle(.secondary)
                         LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:6)],alignment:.leading,spacing:6){
                             chip("All brands",selected:draft.brand.isEmpty){draft.brand=""}
-                            ForEach(brands,id:\.self){value in chip(value,selected:draft.brand==value){draft.brand=value}}
+                            Menu(draft.brand.isEmpty ? "Choose brand":draft.brand){ForEach(brands.sorted().filter{brandInput.isEmpty || $0.localizedCaseInsensitiveContains(brandInput)},id:\.self){value in Button(value){draft.brand=value;brandInput=""}}}
                         }
-                        TextField("Find another brand",text:$brandInput)
+                        TextField("Search or enter any brand",text:$brandInput)
                         Button("Select brand"){
                             let value=guestUTF16Prefix(brandInput.trimmingCharacters(in:.whitespacesAndNewlines),limit:60)
                             guard !value.isEmpty else{return}
                             if let existing=brands.first(where:{$0.caseInsensitiveCompare(value) == .orderedSame}){draft.brand=existing}
-                            else{if brands.count>=12{brands.remove(at:4)};brands.append(value);draft.brand=value}
+                            else{brands.append(value);draft.brand=value}
                             brandInput=""
                         }.disabled(brandInput.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                         Divider()
