@@ -259,7 +259,7 @@ struct GuestDiscover:View {
     @State private var exiting=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var look:GuestLook? {guard let page,page.looks.indices.contains(index) else{return nil};return page.looks[index]}
-    private var photoURLs:[URL] {guard !gridMode,!showSaved,let page else{return []};return Array(page.looks.dropFirst(index).prefix(3).compactMap(\.image))}
+    private var photoURLs:[URL] {guard !gridMode,!showSaved,let page else{return []};return Array(page.looks.dropFirst(max(0,index-1)).prefix(index==0 ? 3:4).compactMap(\.image))}
     private func search(next:Bool=false){
         guard !busy, !(next && paging) else{return}
         var params:[String:String]
