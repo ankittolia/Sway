@@ -304,7 +304,18 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             Text("Outfit builder",style=MaterialTheme.typography.titleLarge)
             if(outfit.isEmpty())Text("Save a top and bottom, or a dress, to build an outfit.")
             else{
-                Text(outfit.joinToString(" + "){it.title},maxLines=3,overflow=TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    outfit.forEach{item->key(item.id){
+                        Column(Modifier.weight(1f)){
+                            GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id)},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})
+                        }
+                    }}
+                }
+                if(outfit.all{it.currency=="USD"&&it.cents>0&&System.currentTimeMillis()-it.receivedAt<300_000}){
+                    Text("Outfit total: "+java.text.NumberFormat.getCurrencyInstance(java.util.Locale.US).format(outfit.sumOf{it.cents}/100.0))
+                }else Text("Check current prices at retailers",style=MaterialTheme.typography.labelSmall)
+                if(outfit.none{it.tryId!=null})Text("Virtual try-on is available for approved garments only. Use sample garments to test.",style=MaterialTheme.typography.labelSmall)
+                TextButton(onClick=onSamples){Text("Test virtual try-on with samples")}
                 TextButton(onClick={outfitRotation=if(outfitRotation==Int.MAX_VALUE)0 else outfitRotation+1}){Text("Mix another outfit")}
             }
             TextButton(onClick={tasteHistory.clear();persistTaste()}){Text("Reset style preferences")}
