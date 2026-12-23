@@ -297,9 +297,16 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
-        TextButton(onClick=onSamples){Text("Test virtual try-on with samples")}
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(showSaved)"Your collection" else if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
+        if(!showSaved)TextButton(onClick=onSamples){Text("Test virtual try-on with samples")}
         if(showSaved){
+            var showOutfits by remember{mutableStateOf(false)}
+            Text("${saved.size} pieces you love",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                FilterChip(selected=!showOutfits,onClick={showOutfits=false},label={Text("All favorites")})
+                FilterChip(selected=showOutfits,onClick={showOutfits=true},label={Text("Outfits")})
+            }
+            if(showOutfits){
             var outfitRotation by remember{mutableIntStateOf(0)}
             val outfit=savedOutfit(saved.values.toList(),outfitRotation)
             Text("Outfit builder",style=MaterialTheme.typography.titleLarge)
@@ -318,11 +325,17 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 if(outfit.none{it.tryId!=null})Text("Virtual try-on is available for approved garments only. Use sample garments to test.",style=MaterialTheme.typography.labelSmall)
                 TextButton(onClick={outfitRotation=if(outfitRotation==Int.MAX_VALUE)0 else outfitRotation+1}){Text("Mix another outfit")}
             }
-            TextButton(onClick={tasteHistory.clear();persistTaste()}){Text("Reset style preferences")}
-            if(saved.isEmpty())Text("Save a look to revisit it here.")
-            LazyColumn(Modifier.weight(1f).fillMaxWidth()){
-                lazyListItems(saved.values.toList(),key={it.id}){item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));if(item.tryId!=null) TextButton(onClick={selectedTry=item}){Text("Try on")};TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
+
+            }else if(saved.isEmpty()){
+                Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                    Column(horizontalAlignment=Alignment.CenterHorizontally){Text("♡",fontSize=48.sp,color=MaterialTheme.colorScheme.primary);Text("Find something you love",style=MaterialTheme.typography.titleLarge);Text("Swipe right to save your favorites.");Button(onClick={showSaved=false}){Text("Explore looks")}}
+                }
+            }else{
+                LazyVerticalGrid(columns=GridCells.Fixed(2),modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+                    items(saved.values.toList().asReversed(),key={it.id}){item->GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
+                }
             }
+
         }else{
             val activeFilters=GuestFilters(category,brand,shop,color,size,budget)
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
