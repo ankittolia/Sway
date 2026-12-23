@@ -192,3 +192,29 @@ test('guest review signals are optional, validated, and never fabricated as tren
   const worker2=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(none));
   assert.equal((await (await worker2.fetch(guestReq(),guestEnv)).json()).products[0].offers[0].rating,null);
 });
+
+test('live failure diagnostics identify phase without leaking secrets or bypassing limits',async()=>{
+  const secret='sensitive upstream detail';
+  for(const binding of ['CATALOG_CLIENT_LIMIT','CATALOG_EDGE_LIMIT']){
+    let calls=0;
+    const w=createWorker(async()=>{calls++;throw new Error(secret)});
+    const res=await w.fetch(guestReq(),{...guestEnv,[binding]:{limit:async()=>{throw new TypeError(secret)}}});
+    assert.equal(res.status,503);assert.equal(calls,0);
+    const body=await res.json();assert.equal(body.code,binding==='CATALOG_CLIENT_LIMIT'?'CATALOG_CLIENT_LIMIT_TRANSPORT_OR_RUNTIME':'CATALOG_EDGE_LIMIT_TRANSPORT_OR_RUNTIME');
+    assert.ok(!JSON.stringify(body).includes(secret));
+  }
+  const cases=[
+    ['CATALOG_AUTH_TRANSPORT_OR_RUNTIME',async()=>{throw new TypeError(secret)}],
+    ['CATALOG_AUTH_HTTP_401',async()=>new Response(secret,{status:401})],
+    ['CATALOG_AUTH_INVALID_JSON',async()=>new Response(secret)],
+    ['CATALOG_SEARCH_TRANSPORT_OR_RUNTIME',async(url)=>{if(url.includes('access_token'))return Response.json({access_token:'test'});throw new TypeError(secret)}],
+    ['CATALOG_SEARCH_RESPONSE_INVALID_JSON',async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):new Response(secret)],
+    ['CATALOG_SEARCH_RESPONSE_RPC_REJECTED',async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json({jsonrpc:'2.0',id:1,error:{message:secret}})],
+    ['CATALOG_NORMALIZE_INVALID_RESULT',async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json({jsonrpc:'2.0',id:1,result:{structuredContent:{ucp:{status:'failure'},products:[]}}})]
+  ];
+  for(const [code,fetcher] of cases){
+    const res=await createWorker(fetcher).fetch(guestReq(),guestEnv);
+    assert.equal(res.status,502);const body=await res.json();assert.equal(body.code,code);
+    assert.ok(!JSON.stringify(body).includes(secret));assert.ok(!JSON.stringify(body).includes(config.SHOPIFY_CLIENT_SECRET));
+  }
+});

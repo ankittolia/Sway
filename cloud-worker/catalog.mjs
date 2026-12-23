@@ -14,8 +14,10 @@ export const profile={ucp:{version:VERSION,services:{'dev.ucp.shopping':[{versio
 export const catalogConfigured=env=>env.SWAY_CATALOG_ENABLED==='true'&&!!env.SHOPIFY_CLIENT_ID&&!!env.SHOPIFY_CLIENT_SECRET&&typeof env.SWAY_DEV_TOKEN==='string'&&env.SWAY_DEV_TOKEN.length>=32;
 // Guest browsing is read-only; never reuse the developer/GPU authorization.
 export const guestCatalogConfigured=env=>catalogConfigured(env)&&env.SWAY_PUBLIC_CATALOG_ENABLED==='true'&&typeof env.CATALOG_CLIENT_LIMIT?.limit==='function'&&typeof env.CATALOG_EDGE_LIMIT?.limit==='function';
-class CatalogError extends Error{constructor(status,message){super(message);this.status=status;}}
-const fail=(status,message)=>{throw new CatalogError(status,message);};
+class CatalogError extends Error{constructor(status,message,reason='REJECTED'){super(message);this.status=status;this.reason=reason;}}
+const fail=(status,message,reason)=>{throw new CatalogError(status,message,reason);};
+// Only fixed diagnostic labels; never propagate an exception message, request, token or provider body.
+const failureReason=e=>e instanceof CatalogError?e.reason:e instanceof SyntaxError?'INVALID_JSON':e?.name==='TimeoutError'||e?.name==='AbortError'?'TIMEOUT':e instanceof TypeError?'TRANSPORT_OR_RUNTIME':'UNEXPECTED';
 const categories={all:'clothing and fashion accessories',jackets:'jackets',shirts:'shirts','t-shirts':'t-shirts',pants:'pants',hats:'hats',sunglasses:'sunglasses',shoes:'shoes',dresses:'dresses'};
 function parse(url){
   const p=url.searchParams;
@@ -38,10 +40,10 @@ function parse(url){
   return {query,filters,context:{address_country:'US'},pagination:{limit:Number(limit),...(cursor?{cursor}:{})}};
 }
 async function responseJson(res,max){
-  if(!res.ok){await res.body?.cancel();fail(res.status===429?429:502,res.status===429?'Catalog busy. Try again later.':'Catalog provider unavailable.');}
-  if(!res.body)fail(502,'Empty catalog response');
+  if(!res.ok){try{await res.body?.cancel();}catch{}fail(res.status===429?429:502,res.status===429?'Catalog busy. Try again later.':'Catalog provider unavailable.','HTTP_'+res.status);}
+  if(!res.body)fail(502,'Empty catalog response','EMPTY_BODY');
   const reader=res.body.getReader(), decoder=new TextDecoder();let size=0,body='';
-  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)fail(502,'Catalog response too large');body+=decoder.decode(value,{stream:true});}return JSON.parse(body+decoder.decode());}
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)fail(502,'Catalog response too large','BODY_LIMIT');body+=decoder.decode(value,{stream:true});}return JSON.parse(body+decoder.decode());}
   finally{await reader.cancel().catch(()=>{});}
 }
 function safeUrl(s){try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&s.length<=4096?s:null;}catch{return null;}}
@@ -52,7 +54,7 @@ function rating(v){return Number.isFinite(v?.value)&&v.value>=1&&v.value<=5&&v.s
 function image(media){return Array.isArray(media)?media.find(m=>m?.type==='image'&&safeUrl(m.url))?.url??null:null;}
 function normalize(result,env){
   const approved=approvedGarments(env);
-  if(result?.ucp?.status!=='success'||!Array.isArray(result.products)||result.messages?.some?.(m=>['unrecoverable','error'].includes(m?.type)))fail(502,'Invalid catalog result');
+  if(result?.ucp?.status!=='success'||!Array.isArray(result.products)||result.messages?.some?.(m=>['unrecoverable','error'].includes(m?.type)))fail(502,'Invalid catalog result','INVALID_RESULT');
   const products=[];
   for(const p of result.products.slice(0,20)){
     if(!str(p?.id)||!str(p?.title)||!Array.isArray(p.variants))continue;
@@ -82,7 +84,7 @@ export function createCatalog(fetcher){
     entry.promise=(async()=>{
       const res=await fetcher(TOKEN_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_type:'client_credentials',client_id:entry.id,client_secret:entry.secret})});
       const data=await responseJson(res,32_000);
-      if(!str(data.access_token,16000)||!data.access_token)fail(502,'Catalog authentication unavailable');
+      if(!str(data.access_token,16000)||!data.access_token)fail(502,'Catalog authentication unavailable','MISSING_TOKEN');
       const seconds=Number(data.expires_in??3600);
       if(Number.isFinite(seconds)&&seconds>60)cached={id:entry.id,secret:entry.secret,token:data.access_token,until:Date.now()+Math.min(seconds-60,3540)*1000};
       return data.access_token;
@@ -94,7 +96,7 @@ export function createCatalog(fetcher){
     if(guest ? !guestCatalogConfigured(env) : !catalogConfigured(env))return json(503,{error:'Catalog unavailable. Try again later.'});
     const auth=request.headers.get('authorization')||'';
     if(!guest&&(auth.length>512||!await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN)))return json(401,{error:'Unauthorized'});
-    let admitted=false;
+    let admitted=false,stage='INPUT';
     try{
       const url=new URL(request.url);if(url.search.length>4096)fail(400,'Query too long');
       const catalog=parse(url);
@@ -102,19 +104,26 @@ export function createCatalog(fetcher){
         // Trust the Cloudflare-injected connecting IP, not an app-controlled identifier or X-Forwarded-For.
         const ip=request.headers.get('CF-Connecting-IP');
         if(!ip||ip.length>64)fail(503,'Catalog temporarily unavailable.');
+        stage='CLIENT_LIMIT';
         const client=await env.CATALOG_CLIENT_LIMIT.limit({key:ip});
         if(!client.success)fail(429,'Too many searches. Try again shortly.');
+        stage='EDGE_LIMIT';
         const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'guest-catalog'});
         if(!edge.success)fail(429,'Catalog busy. Try again shortly.');
       }
       // Best-effort isolate admission only. Production requires distributed per-tester quotas.
+      stage='ADMISSION';
       if(active||Date.now()-lastSearch<500)fail(429,'Catalog busy. Try again shortly.');
       active=true;admitted=true;lastSearch=Date.now();
+      stage='AUTH';
       const accessToken=await token(env);
+      stage='SEARCH';
       const res=await fetcher(CATALOG_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+accessToken},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE_URL}},catalog}}})});
       if(res.status===401)cached=null;
+      stage='SEARCH_RESPONSE';
       const data=await responseJson(res,2_000_000);
-      if(data.jsonrpc!=='2.0'||data.id!==1||data.error||data.result?.isError)fail(502,'Catalog provider rejected search');
+      if(data?.jsonrpc!=='2.0'||data.id!==1||data.error||data.result?.isError)fail(502,'Catalog provider rejected search','RPC_REJECTED');
+      stage='NORMALIZE';
       const result=normalize(data.result?.structuredContent,env);
       if(guest){
         // Guest listings cannot grant GPU access, even for an approved operator fixture.
@@ -122,7 +131,13 @@ export function createCatalog(fetcher){
         result.try_on_allowed=false;
       }
       return json(200,result);
-    }catch(e){return json(e instanceof CatalogError?e.status:502,{error:e instanceof CatalogError?e.message:'Catalog unavailable. Try again.'});}
+    }catch(e){
+      const limiterFailure=stage==='CLIENT_LIMIT'||stage==='EDGE_LIMIT';
+      const status=e instanceof CatalogError?e.status:limiterFailure?503:502;
+      const code='CATALOG_'+stage+'_'+failureReason(e);
+      if(status>=500)console.warn('Catalog request failed',{code,status});
+      return json(status,{error:e instanceof CatalogError?e.message:'Catalog unavailable. Try again.',code});
+    }
     finally{if(admitted)active=false;}
   };
 }
