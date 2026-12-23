@@ -12,6 +12,8 @@ export const profile={ucp:{version:VERSION,services:{'dev.ucp.shopping':[{versio
   'dev.shopify.catalog.global':[{version:VERSION,spec:'https://shopify.dev/docs/agents/catalog/global-catalog',schema:'https://shopify.dev/ucp/schemas/'+VERSION+'/shopify_catalog_global.json',extends:[search,lookup]}]
 },payment_handlers:{}}};
 export const catalogConfigured=env=>env.SWAY_CATALOG_ENABLED==='true'&&!!env.SHOPIFY_CLIENT_ID&&!!env.SHOPIFY_CLIENT_SECRET&&typeof env.SWAY_DEV_TOKEN==='string'&&env.SWAY_DEV_TOKEN.length>=32;
+// Guest browsing is read-only; never reuse the developer/GPU authorization.
+export const guestCatalogConfigured=env=>catalogConfigured(env)&&env.SWAY_PUBLIC_CATALOG_ENABLED==='true'&&typeof env.CATALOG_CLIENT_LIMIT?.limit==='function'&&typeof env.CATALOG_EDGE_LIMIT?.limit==='function';
 class CatalogError extends Error{constructor(status,message){super(message);this.status=status;}}
 const fail=(status,message)=>{throw new CatalogError(status,message);};
 const categories={all:'clothing and fashion accessories',jackets:'jackets',shirts:'shirts','t-shirts':'t-shirts',pants:'pants',hats:'hats',sunglasses:'sunglasses',shoes:'shoes',dresses:'dresses'};
@@ -45,6 +47,8 @@ async function responseJson(res,max){
 function safeUrl(s){try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&s.length<=4096?s:null;}catch{return null;}}
 const str=(v,max=300)=>typeof v==='string'&&v.length<=max?v:null;
 const money=v=>Number.isSafeInteger(v?.amount)&&v.amount>=0&&/^[A-Z]{3}$/.test(v.currency)?{amount:v.amount,currency:v.currency}:null;
+// Optional provider review signals, not sales or real-time trend measurements.
+function rating(v){return Number.isFinite(v?.value)&&v.value>=1&&v.value<=5&&v.scale_min===1&&v.scale_max===5&&Number.isSafeInteger(v.count)&&v.count>0?{value:v.value,count:v.count}:null;}
 function image(media){return Array.isArray(media)?media.find(m=>m?.type==='image'&&safeUrl(m.url))?.url??null:null;}
 function normalize(result,env){
   const approved=approvedGarments(env);
@@ -56,7 +60,7 @@ function normalize(result,env){
     for(const v of p.variants.slice(0,50)){
       const url=safeUrl(v?.url), price=money(v?.price);
       if(!url||!price||!str(v.id)||!str(v.seller?.name)||!str(v.seller?.domain))continue;
-      offers.push({id:v.id,title:str(v.title)||p.title,seller:{name:v.seller.name,domain:v.seller.domain},url,price,list_price:money(v.list_price),available:typeof v.availability?.available==='boolean'?v.availability.available:null,options:Array.isArray(v.options)?v.options.slice(0,20).filter(o=>str(o?.name,80)&&str(o?.label,120)).map(o=>({name:o.name,label:o.label})):[],image_url:image(v.media)});
+      offers.push({id:v.id,title:str(v.title)||p.title,seller:{name:v.seller.name,domain:v.seller.domain},url,price,list_price:money(v.list_price),available:typeof v.availability?.available==='boolean'?v.availability.available:null,options:Array.isArray(v.options)?v.options.slice(0,20).filter(o=>str(o?.name,80)&&str(o?.label,120)).map(o=>({name:o.name,label:o.label})):[],image_url:image(v.media),rating:rating(v.rating)??rating(p.rating)});
     }
     if(offers.length){
       const product={id:p.id,title:p.title,image_url:image(p.media),offers};
@@ -86,13 +90,23 @@ export function createCatalog(fetcher){
     pending=entry;try{return await entry.promise;}finally{if(pending===entry)pending=null;}
   }
   return async (request,env,json,matches)=>{
-    if(!catalogConfigured(env))return json(503,{error:'Developer catalog is disabled'});
+    const guest=new URL(request.url).pathname==='/v1/discover';
+    if(guest ? !guestCatalogConfigured(env) : !catalogConfigured(env))return json(503,{error:'Catalog unavailable. Try again later.'});
     const auth=request.headers.get('authorization')||'';
-    if(auth.length>512||!await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN))return json(401,{error:'Unauthorized'});
+    if(!guest&&(auth.length>512||!await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN)))return json(401,{error:'Unauthorized'});
     let admitted=false;
     try{
       const url=new URL(request.url);if(url.search.length>4096)fail(400,'Query too long');
       const catalog=parse(url);
+      if(guest){
+        // Trust the Cloudflare-injected connecting IP, not an app-controlled identifier or X-Forwarded-For.
+        const ip=request.headers.get('CF-Connecting-IP');
+        if(!ip||ip.length>64)fail(503,'Catalog temporarily unavailable.');
+        const client=await env.CATALOG_CLIENT_LIMIT.limit({key:ip});
+        if(!client.success)fail(429,'Too many searches. Try again shortly.');
+        const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'guest-catalog'});
+        if(!edge.success)fail(429,'Catalog busy. Try again shortly.');
+      }
       // Best-effort isolate admission only. Production requires distributed per-tester quotas.
       if(active||Date.now()-lastSearch<500)fail(429,'Catalog busy. Try again shortly.');
       active=true;admitted=true;lastSearch=Date.now();
@@ -101,9 +115,16 @@ export function createCatalog(fetcher){
       if(res.status===401)cached=null;
       const data=await responseJson(res,2_000_000);
       if(data.jsonrpc!=='2.0'||data.id!==1||data.error||data.result?.isError)fail(502,'Catalog provider rejected search');
-      return json(200,normalize(data.result?.structuredContent,env));
+      const result=normalize(data.result?.structuredContent,env);
+      if(guest){
+        // Guest listings cannot grant GPU access, even for an approved operator fixture.
+        for(const p of result.products)for(const o of p.offers)delete o.try_on_id;
+        result.try_on_allowed=false;
+      }
+      return json(200,result);
     }catch(e){return json(e instanceof CatalogError?e.status:502,{error:e instanceof CatalogError?e.message:'Catalog unavailable. Try again.'});}
     finally{if(admitted)active=false;}
   };
 }
+
 

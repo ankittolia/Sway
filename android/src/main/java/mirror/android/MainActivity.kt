@@ -173,7 +173,7 @@ class MainActivity : ComponentActivity() {
         Scaffold(containerColor=bg, bottomBar={
             NavigationBar(containerColor=panel,contentColor=fg,tonalElevation=0.dp) {
                 destinations.forEachIndexed { i,name ->
-                    val chosen=destination==name || (name=="Discover" && destination=="Retailers")
+                    val chosen=destination==name || (name=="Discover" && destination in listOf("Retailers","Samples"))
                     NavigationBarItem(selected=chosen,onClick={destination=name},
                         icon={SwayIcon(listOf("discover","spark","mirror","heart","person")[i],if(chosen) fg else muted,Modifier.size(24.dp))},
                         label={Text(name,maxLines=1)},alwaysShowLabel=true,
@@ -203,8 +203,10 @@ class MainActivity : ComponentActivity() {
                 }
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
-                    "Discover" -> {
-                        if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Shop real retailers",Modifier.weight(1f)); Text("→")}
+                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt())
+                    "Samples" -> {
+                        TextButton(onClick={destination="Discover"}){Text("Back to live discovery")}
+                        if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Developer try-on tools",Modifier.weight(1f)); Text("→")}
                         SecondaryTabRow(selectedTabIndex=feeds.indexOf(feed),containerColor=bg,contentColor=accent,divider={},modifier=Modifier.pointerInput(feed){
                             var drag=0f
                             detectHorizontalDragGestures(onDragStart={drag=0f},onDragEnd={
@@ -456,4 +458,5 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
 

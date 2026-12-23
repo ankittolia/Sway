@@ -1,4 +1,4 @@
-import {createCatalog,catalogConfigured,profile} from './catalog.mjs';
+import {createCatalog,catalogConfigured,guestCatalogConfigured,profile} from './catalog.mjs';
 import {catalogPreview} from './catalog-preview.mjs';
 import {approvedGarments} from './approved-garments.mjs';
 // SWAY sample-only development gateway. Never log photos, tokens or upstream responses.
@@ -105,8 +105,8 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
   const path=new URL(request.url).pathname;
   if(request.method==='GET'&&path==='/dev/discover')return catalogPreview();
   if(request.method==='GET'&&path==='/.well-known/ucp')return json(200,profile);
-  if(request.method==='GET'&&path==='/v1/catalog/search')return catalog(request,env,json,matches);
-  if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
+  if(request.method==='GET'&&(path==='/v1/catalog/search'||path==='/v1/discover'))return catalog(request,env,json,matches);
+  if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),guest_catalog:guestCatalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
   if(path!=='/v1/try-on'||request.method!=='POST')return json(404,{error:'Not found'});
   if(!configured(env))return json(503,{error:'Sample-only try-on is not configured'});
   const auth=request.headers.get('authorization')||'';
@@ -138,6 +138,7 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
   }catch(e){return json(e instanceof GatewayError?e.status:502,{error:e instanceof GatewayError?e.message:'Try-on unavailable. Please try later.'});}
 }};}
 export default createWorker();
+
 
 
 

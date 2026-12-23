@@ -142,3 +142,53 @@ test('only exact authorized seller, product, variant and image expose try-on ID;
     const body=await res.json();assert.equal(body.try_on_allowed,expected);assert.equal(body.products[0].offers[0].try_on_id,expected?'approved-jacket':undefined);assert.ok(!JSON.stringify(body).includes('test-permission'));
   }
 });
+
+
+const guestReq=(q='',ip='203.0.113.10')=>new Request('https://sway.test/v1/discover?'+q,{headers:ip?{'CF-Connecting-IP':ip}:{}});
+const allow={limit:async()=>({success:true})};
+const guestEnv={...config,SWAY_PUBLIC_CATALOG_ENABLED:'true',CATALOG_CLIENT_LIMIT:allow,CATALOG_EDGE_LIMIT:allow};
+test('guest browsing is read only and does not require the developer token',async()=>{
+  const w=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'private-provider-token'}):Response.json(sample));
+  const response=await w.fetch(guestReq('category=jackets'),guestEnv);
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.equal(result.products[0].title,'Jacket');
+  assert.equal(result.try_on_allowed,false);
+  assert.equal(result.products[0].offers[0].try_on_id,undefined);
+  assert.ok(!JSON.stringify(result).includes('private-provider-token'));
+  assert.equal((await w.fetch(req('','wrong'),guestEnv)).status,401);
+  assert.equal((await w.fetch(new Request('https://sway.test/v1/try-on',{method:'POST'}),{...guestEnv,SWAY_SAMPLE_ONLY:'true',HF_TOKEN:'test'})).status,401);
+});
+test('guest browsing fails closed without controls and throttles before provider',async()=>{
+  let calls=0;const w=createWorker(()=>{calls++;return noCalls();});
+  for(const env of [config,{...guestEnv,SWAY_PUBLIC_CATALOG_ENABLED:'false'},{...guestEnv,CATALOG_CLIENT_LIMIT:undefined},{...guestEnv,CATALOG_EDGE_LIMIT:undefined}])assert.equal((await w.fetch(guestReq(),env)).status,503);
+  assert.equal((await w.fetch(guestReq('',''),guestEnv)).status,503);
+  for(const key of ['CATALOG_CLIENT_LIMIT','CATALOG_EDGE_LIMIT'])assert.equal((await w.fetch(guestReq(),{...guestEnv,[key]:{limit:async()=>({success:false})}})).status,429);
+  assert.equal((await w.fetch(guestReq('category=bad'),guestEnv)).status,400);
+  assert.equal(calls,0);
+});
+
+test('guest sees no try-on identifier even for explicitly authorized garments',async()=>{
+  const fixture=structuredClone(sample);const p=fixture.result.structuredContent.products[0];
+  p.media[0].url='https://cdn.shopify.com/s/files/1/2/jacket.jpg?v=1';
+  const entry={id:'approved-jacket',product_id:p.id,variant_id:p.variants[0].id,seller_domain:p.variants[0].seller.domain,image_url:p.media[0].url,category:'tops',photo_type:'flat-lay',permission_ref:'test-permission',expires_at:'2099-01-01T00:00:00Z'};
+  const w=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(fixture));
+  const env={...guestEnv,SWAY_SAMPLE_ONLY:'true',HF_TOKEN:'hf_test',SWAY_APPROVED_GARMENTS:JSON.stringify([entry])};
+  const dev=await (await w.fetch(req(),env)).json();assert.equal(dev.products[0].offers[0].try_on_id,'approved-jacket');
+  const guestWorker=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(fixture));
+  const guest=await (await guestWorker.fetch(guestReq(),env)).json();assert.equal(guest.try_on_allowed,false);assert.equal(guest.products[0].offers[0].try_on_id,undefined);
+});
+
+test('guest review signals are optional, validated, and never fabricated as trends',async()=>{
+  const fixture=structuredClone(sample);const p=fixture.result.structuredContent.products[0];
+  p.rating={value:4.8,count:125,scale_min:1,scale_max:5};
+  p.variants[0].rating={value:6,count:9,scale_min:1,scale_max:5};
+  const worker=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(fixture));
+  const res=await worker.fetch(guestReq(),guestEnv);
+  assert.equal(res.status,200);
+  const body=await res.json();assert.deepEqual(body.products[0].offers[0].rating,{value:4.8,count:125});
+  assert.equal(body.products[0].offers[0].trending,undefined);
+  const none=structuredClone(fixture);delete none.result.structuredContent.products[0].rating;
+  const worker2=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(none));
+  assert.equal((await (await worker2.fetch(guestReq(),guestEnv)).json()).products[0].offers[0].rating,null);
+});
