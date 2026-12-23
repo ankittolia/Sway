@@ -406,18 +406,24 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(current!=null){
                 var x by remember(current.id){mutableFloatStateOf(0f)}
                 var dragging by remember(current.id){mutableStateOf(false)}
-                val slide by animateFloatAsState(x,spring(),label="guestSlide")
-                Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.weight(1f).fillMaxWidth().pointerInput(current.id,busy){
+                var exiting by remember(current.id){mutableStateOf(false)}
+                val slide by animateFloatAsState(x,if(exiting) androidx.compose.animation.core.tween(180) else spring(),label="guestSlide")
+                Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.weight(1f).fillMaxWidth().pointerInput(current.id,busy,exiting){
                             detectHorizontalDragGestures(
-                                onDragStart={dragging=true;x=0f},
+                                onDragStart={if(!exiting){dragging=true;x=0f}},
                                 onDragCancel={dragging=false;x=0f},
                                 onDragEnd={
                                     val distance=x;val threshold=this.size.width*guestSwipeFraction
-                                    dragging=false;x=0f
-                                    if(!busy&&threshold>0&&kotlin.math.abs(distance)>=threshold)vote(distance>0)
+                                    if(!exiting){
+                                        if(!busy&&threshold>0&&kotlin.math.abs(distance)>=threshold){
+                                            val target=if(distance>0)this.size.width*1.4f else -this.size.width*1.4f
+                                            exiting=true;dragging=false;x=target
+                                            scope.launch{delay(190);vote(distance>0)}
+                                        }else{dragging=false;x=0f}
+                                    }
                                 }
-                            ){change,delta->change.consume();x+=delta}
-                        }.graphicsLayer{translationX=if(dragging)x*0.32f else slide*0.32f;rotationZ=(if(dragging)x else slide)/90f}){
+                            ){change,delta->if(!exiting){change.consume();x+=delta}}
+                        }.graphicsLayer{translationX=if(dragging)x else slide;rotationZ=((if(dragging)x else slide)/size.width.coerceAtLeast(1f)*12f).coerceIn(-18f,18f)}){
                     Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){
                             val photo=current.image?.let{photos[it]}
@@ -428,7 +434,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                                     else GuestLoadingCard(showDetails=false)
                                 }}
                             }
-                            if(dragging&&kotlin.math.abs(x)>0f){
+                            if((dragging||exiting)&&kotlin.math.abs(x)>24f){
                                 val keep=x>0
                                 Surface(color=if(keep)Color(0xFF176747) else Color(0xFF9D3149),shape=RoundedCornerShape(24.dp),modifier=Modifier.align(Alignment.TopCenter).padding(16.dp)){
                                     Text(if(keep)"♥  LIKE" else "✕  PASS",color=Color.White,fontSize=24.sp,modifier=Modifier.padding(horizontal=20.dp,vertical=10.dp))
@@ -445,9 +451,9 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                     }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
-                    TextButton(enabled=!busy&&index>0,onClick={undoVote()}){Text("↶ Undo")}
-                    OutlinedButton(enabled=!busy,onClick={vote(false)}){Text("✕ Pass")}
-                    Button(enabled=!busy,onClick={vote(true)}){Text("♥ Like")}
+                    TextButton(enabled=!busy&&!exiting&&index>0,onClick={undoVote()}){Text("↶ Undo")}
+                    OutlinedButton(enabled=!busy&&!exiting,onClick={vote(false)}){Text("✕ Pass")}
+                    Button(enabled=!busy&&!exiting,onClick={vote(true)}){Text("♥ Like")}
                 }
             }else if(busy || paging){GuestLoadingCard(showDetails=true)}else{Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text(if(page?.cursor!=null)"More looks" else "Try again")};if(index>0)TextButton(onClick={undoVote()}){Text("Undo last choice")}}
             if(status.isNotBlank()&&current!=null)Text(status)
