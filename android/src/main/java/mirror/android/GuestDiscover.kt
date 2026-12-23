@@ -161,20 +161,23 @@ private fun savedOutfit(looks:List<GuestLook>,rotation:Int):List<GuestLook>{
 }
 private data class GuestTasteVote(val id:String,val tags:Set<String>,val keep:Boolean)
 private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budgetCents:Int,history:List<GuestTasteVote>):List<GuestLook>{
-    val weights=mutableMapOf<String,Int>()
-    history.takeLast(200).forEach{vote->vote.tags.forEach{tag->weights[tag]=(weights[tag]?:0)+(if(vote.keep)2 else -1)}}
+    val weights=mutableMapOf<String,Double>()
+    history.takeLast(200).asReversed().forEachIndexed{age,vote->
+        val recency=1.0/(1.0+age/25.0)
+        vote.tags.forEach{tag->weights[tag]=(weights[tag]?:0.0)+(if(vote.keep)2.0 else -1.5)*recency}
+    }
     val category=preferredCategory.lowercase().trimEnd('s')
     val ranked=looks.map{look->
         val tags=look.tasteTags()
         val match=category!="all" && tags.any{it==category || (category=="pant"&&it in listOf("pants","trousers","jeans"))}
-        val taste=tags.sumOf{(weights[it]?:0).coerceIn(-4,6)}*0.18
+        val taste=tags.sumOf{(weights[it]?:0.0).coerceIn(-4.0,6.0)}*0.18
         val reviews=if(look.rating!=null&&look.reviews>0) (look.rating/5.0)*kotlin.math.ln(1.0+look.reviews.coerceAtMost(1000))/kotlin.math.ln(1001.0) else 0.0
         look to (taste+reviews+(if(match)0.8 else 0.0)+(if(look.currency=="USD"&&look.cents<=budgetCents)0.35 else 0.0))
     }.sortedByDescending{it.second}.map{it.first}
     if(history.size<5 || ranked.size<5)return ranked
     val remaining=ranked.toMutableList();val result=mutableListOf<GuestLook>()
     while(remaining.isNotEmpty()){
-        val pick=if(result.size%5==4)remaining.indexOfFirst{candidate->candidate.tasteTags().none{(weights[it]?:0)>0}}.takeIf{it>=0}?:0 else 0
+        val pick=if(result.size%5==4)remaining.indexOfFirst{candidate->candidate.tasteTags().none{(weights[it]?:0.0)>0}}.takeIf{it>=0}?:0 else 0
         result.add(remaining.removeAt(pick))
     }
     return result
