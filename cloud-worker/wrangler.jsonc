@@ -8,12 +8,14 @@
     "HF_API_NAME": "try_on",
     "SWAY_PROVIDER": "huggingface",
     "SWAY_BETA_ENABLED": "false",
+      "SWAY_GUEST_ENROLL_ENABLED": "false",
     "SWAY_PUBLIC_CATALOG_ENABLED": "true"
   },
   "previews": {
     "vars": {
       "SWAY_SAMPLE_ONLY": "false",
       "SWAY_BETA_ENABLED": "false",
+      "SWAY_GUEST_ENROLL_ENABLED": "false",
       "SWAY_CATALOG_ENABLED": "false",
       "SWAY_PUBLIC_CATALOG_ENABLED": "false"
     }

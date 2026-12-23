@@ -106,7 +106,12 @@ struct SwayView: View {
                         VStack(alignment:.leading,spacing:16) {
                             heading("Your smart mirror")
                             Button("Set up body photo") { destination = "You" }.buttonStyle(.borderedProminent)
-                            ForEach(["AI photo try-on","Live AR","360° precision fitting"],id:\.self) { mode in
+                            #if DEBUG
+                            BetaTryOn().padding(16).background(panel,in:RoundedRectangle(cornerRadius:20))
+                            #else
+                            Text("AI generation is available only in the development build.")
+                            #endif
+                            ForEach(["Live AR","360° precision fitting"],id:\.self) { mode in
                                 VStack(alignment:.leading,spacing:8) {
                                     Text(mode).font(.title2)
                                     Text("Coming later · engine not connected").font(.subheadline).foregroundStyle(.secondary)

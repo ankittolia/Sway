@@ -8,6 +8,7 @@
     "vars": {
       "SWAY_SAMPLE_ONLY": "false",
       "SWAY_BETA_ENABLED": "false",
+      "SWAY_GUEST_ENROLL_ENABLED": "false",
       "SWAY_CATALOG_ENABLED": "false",
       "SWAY_PUBLIC_CATALOG_ENABLED": "false"
     }
