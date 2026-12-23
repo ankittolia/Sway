@@ -28,6 +28,11 @@ private struct GuestLook: Identifiable {
     let reviews:Int
     let tryId:String?
 }
+private let guestSwipeFraction:CGFloat=0.65
+private struct GuestFilters:Equatable {
+    var category="all",brand="",shop="",color="",size="",budget=""
+    var count:Int{[category != "all",!brand.isEmpty,!shop.isEmpty,!color.isEmpty,!size.isEmpty,!budget.isEmpty].filter{$0}.count}
+}
 private struct GuestPage { let looks:[GuestLook]; let cursor:String? }
 private func safeGuestURL(_ raw:String?)->URL? {
     guard let raw,raw.count<=4096,let c=URLComponents(string:raw),c.scheme=="https",c.user==nil,c.password==nil,c.port==nil,let host=c.host,!host.isEmpty else{return nil}
@@ -141,6 +146,7 @@ struct GuestDiscover:View {
     @State private var color=""
     @State private var budget=""
     @State private var filters=false
+    @State private var draft=GuestFilters()
     @State private var gridMode=false
     @State private var tasteHistory:[GuestTasteVote]=[]
     @State private var gridAnchor:String?
@@ -206,26 +212,38 @@ struct GuestDiscover:View {
         if (page?.looks.count ?? 0)-index <= 3,let cursor=page?.cursor,cursor != attemptedCursor{search(next:true)}
     }
     private func undoVote(){if index>0{index-=1;if let look{saved.removeValue(forKey:look.id);if let h=tasteHistory.lastIndex(where:{$0.id==look.id}){tasteHistory.remove(at:h)}}}}
+    private var activeFilters:GuestFilters{GuestFilters(category:category,brand:brand,shop:shop,color:color,size:size,budget:budget)}
+    private var filterSummary:String{
+        [category=="all" ? "" : category.capitalized,brand,retailers[shop] ?? shop,size,color,budget.isEmpty ? "" : "≤ USD "+budget].filter{!$0.isEmpty}.joined(separator:" · ")
+    }
     var body:some View {
+        GeometryReader{viewport in
         ScrollView{
             VStack(alignment:.leading,spacing:12){
-                HStack{Text(gridMode ? "Discover":"For you").font(.system(size:30,design:.serif));Spacer();Button(showSaved ? "Back to looks":"Saved this session · \(saved.count)"){showSaved.toggle()}}
+                HStack{Text(gridMode ? "Discover":"For you").font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("\(saved.count)",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
                 if showSaved{
                     if saved.isEmpty{Text("Save a look to revisit it here.")}
                     ForEach(saved.values.sorted{$0.title<$1.title}){item in
                         HStack{Text(item.title+" · "+item.seller);Spacer();if item.tryId != nil {Button("Try on"){selectedTry=item}};Link("Shop",destination:item.link);Button("Remove"){saved.removeValue(forKey:item.id)}}
                     }
                 }else{
-                    HStack{Image(systemName:"magnifyingglass");TextField("Search styles, colors or brands",text:$query).submitLabel(.search).onSubmit{search()}}.padding(14).background(.secondary.opacity(0.12),in:Capsule()).disabled(busy)
-                    HStack{Button("Search"){search()}.buttonStyle(.borderedProminent);Button{filters=true}label:{Label("Filters",systemImage:"slider.horizontal.3")}.buttonStyle(.bordered);Spacer();Button{gridMode.toggle();if gridMode{gridAnchor=look?.id}else if let anchor=gridAnchor,let visible=page?.looks.firstIndex(where:{$0.id==anchor}){index=visible}}label:{Label(gridMode ? "Swipe":"Grid",systemImage:gridMode ? "rectangle.stack":"square.grid.2x2")}.buttonStyle(.bordered)}.disabled(busy)
-                    ScrollView(.horizontal,showsIndicators:false){HStack{ForEach(guestCategories,id:\.self){c in chip(c.capitalized,selected:category==c){category=c;search()}}}}
-                    ScrollView(.horizontal,showsIndicators:false){HStack{
-                        chip("All brands",selected:brand.isEmpty){brand="";search()}
-                        ForEach(brands,id:\.self){value in chip(value,selected:brand==value){brand=value;search()}}
-                    }}
-                    if !retailers.isEmpty{
-                        ScrollView(.horizontal,showsIndicators:false){HStack{chip("All retailers",selected:shop.isEmpty){shop="";search()};ForEach(retailers.keys.sorted{(retailers[$0] ?? $0)<(retailers[$1] ?? $1)},id:\.self){domain in chip(retailers[domain] ?? domain,selected:shop==domain){shop=domain;search()}}}}
-                    }
+                    HStack(spacing:8){
+                        HStack(spacing:6){
+                            TextField("Find your style",text:$query).submitLabel(.search).onSubmit{search()}
+                            Button{search()}label:{Image(systemName:"magnifyingglass").frame(width:32,height:44)}.accessibilityLabel("Search")
+                        }.padding(.horizontal,12).background(.secondary.opacity(0.12),in:Capsule())
+                        Button{draft=activeFilters;brandInput="";filters=true}label:{
+                            HStack(spacing:4){Image(systemName:"slider.horizontal.3");if activeFilters.count>0{Text("\(activeFilters.count)")}}
+                                .frame(minWidth:44,minHeight:44).background(.secondary.opacity(0.12),in:Capsule())
+                        }.buttonStyle(.plain).accessibilityLabel("Filters, \(activeFilters.count) active")
+                        Button{
+                            gridMode.toggle()
+                            if gridMode{gridAnchor=look?.id}
+                            else if let anchor=gridAnchor,let visible=page?.looks.firstIndex(where:{$0.id==anchor}){index=visible}
+                        }label:{Image(systemName:gridMode ? "rectangle.stack":"square.grid.2x2").frame(width:44,height:44).background(.secondary.opacity(0.12),in:Capsule())}
+                            .buttonStyle(.plain).accessibilityLabel(gridMode ? "Switch to Swipe":"Switch to Grid")
+                    }.disabled(busy)
+                    if !filterSummary.isEmpty{Text(filterSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
                     if gridMode{
                         let looks=page?.looks ?? []
                         let nearTail=Set(looks.suffix(4).map(\.id))
@@ -252,25 +270,42 @@ struct GuestDiscover:View {
                     if busy || paging{GuestLoadingBar(label:paging && look != nil ? "Finding more looks…":"Finding your next looks…")}
                     if let look{
                         VStack(alignment:.leading,spacing:10){
-                            ZStack{
-                                Color.secondary.opacity(0.1)
-                                if let url=look.image,let photo=photos[url]{Image(uiImage:photo).resizable().scaledToFit().transition(.opacity)}
-                                else if let url=look.image,!unavailable.contains(url){ProgressView().tint(.accentColor).accessibilityLabel("Loading retailer photo")}
-                                else{Text("Retailer photo unavailable").font(.caption).foregroundStyle(.secondary)}
-                            }.aspectRatio(4.0/5.0,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:20))
-                            .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:look.image.map{photos[$0] != nil} ?? false)
-                            .offset(reduceMotion ? .zero:offset).rotationEffect(.degrees(reduceMotion ? 0:Double(offset.width/45)))
-                            .gesture(DragGesture(minimumDistance:25).onChanged{v in if !busy{offset=v.translation}}.onEnded{v in
-                                if v.translation.height < -100 && abs(v.translation.height)>abs(v.translation.width){vote(true)}else if v.translation.width>90{vote(true)}else if v.translation.width < -90{vote(false)}
-                                withAnimation(reduceMotion ? nil:.spring()){offset = .zero}
-                            })
-                            Text(look.title).font(.system(size:25,design:.serif));Text(look.seller+" · "+look.price)
+                            GeometryReader{card in
+                                ZStack(alignment:.top){
+                                    Color.secondary.opacity(0.1)
+                                    ZStack{
+                                        if let url=look.image,let photo=photos[url]{Image(uiImage:photo).resizable().scaledToFit().transition(.opacity)}
+                                        else if let url=look.image,!unavailable.contains(url){ProgressView().tint(.accentColor).accessibilityLabel("Loading retailer photo")}
+                                        else{Text("Retailer photo unavailable").font(.caption).foregroundStyle(.secondary)}
+                                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                                        .offset(x:reduceMotion ? 0:offset.width*0.32)
+                                        .rotationEffect(.degrees(reduceMotion ? 0:Double(offset.width/90)))
+                                    if offset.width != 0 {
+                                        let keep=offset.width>0
+                                        Label(keep ? "LIKE":"PASS",systemImage:keep ? "heart.fill":"xmark")
+                                            .font(.title2.bold()).foregroundStyle(.white).padding(.horizontal,20).padding(.vertical,12)
+                                            .background(keep ? Color(red:0.09,green:0.40,blue:0.28) : Color(red:0.62,green:0.19,blue:0.29),in:RoundedRectangle(cornerRadius:20))
+                                            .padding(16).accessibilityHidden(true)
+                                    }
+                                }.clipShape(RoundedRectangle(cornerRadius:20))
+                                    .contentShape(Rectangle())
+                                    .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:look.image.map{photos[$0] != nil} ?? false)
+                                    .simultaneousGesture(DragGesture(minimumDistance:20).onChanged{v in
+                                        guard !busy else{return}
+                                        offset=abs(v.translation.width)>abs(v.translation.height)*1.25 ? CGSize(width:v.translation.width,height:0) : .zero
+                                    }.onEnded{v in
+                                        let horizontal=abs(v.translation.width)>abs(v.translation.height)*1.25
+                                        if !busy && horizontal && card.size.width>0 && abs(v.translation.width)>=card.size.width*guestSwipeFraction{vote(v.translation.width>0)}
+                                        withAnimation(reduceMotion ? nil:.spring()){offset = .zero}
+                                    })
+                            }.frame(height:max(150,min(viewport.size.width*1.25,viewport.size.height-260)))
+                            Text(look.title).font(.system(size:22,design:.serif)).lineLimit(2);Text(look.seller+" · "+look.price).font(.subheadline).lineLimit(1)
                             if let rating=look.rating,look.reviews>0{Text("★ \(rating,specifier:"%.1f") · \(look.reviews) reviews").font(.caption).foregroundStyle(.secondary)}
-                            if !look.options.isEmpty{Text(look.options).font(.caption)}
-                            if look.tryId != nil {Button("Try on me"){selectedTry=look}.buttonStyle(.borderedProminent)}
-                            Link(destination:look.link){Text("Shop at retailer").frame(maxWidth:.infinity,minHeight:34)}.buttonStyle(.borderedProminent)
+                            HStack{
+                                if look.tryId != nil {Button("Try on me"){selectedTry=look}.buttonStyle(.borderedProminent)}
+                                Link(destination:look.link){Text("Shop").frame(maxWidth:.infinity,minHeight:28)}.buttonStyle(.bordered)
+                            }
                         }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24))
-                        HStack{Button("Undo"){undoVote()}.disabled(index==0);Spacer();Button("Pass"){vote(false)};Button("Save"){vote(true)}.buttonStyle(.borderedProminent)}.disabled(busy)
                     }else if busy || paging {
                         GuestLoadingCard()
                     }else {
@@ -281,12 +316,22 @@ struct GuestDiscover:View {
                     if !status.isEmpty && look != nil{Text(status).font(.subheadline)}
                     if !busy && !paging && page?.cursor != nil && look != nil{Button("More looks"){search(next:true)}.buttonStyle(.bordered)}
                     }
-                    Text("Live retailer listings · verify price and availability at checkout.").font(.caption).foregroundStyle(.secondary)
-                    Button("Explore sample collection",action:onSamples)
+                    HStack{Text("Verify at checkout").font(.caption).foregroundStyle(.secondary);Spacer();Button("Samples",action:onSamples).font(.caption)}
                 }
             }
         }
         .scrollPosition(id:$gridAnchor)
+        .safeAreaInset(edge:.bottom){
+            if !gridMode && !showSaved && look != nil {
+                HStack(spacing:12){
+                    Button{undoVote()}label:{Label("Undo",systemImage:"arrow.uturn.backward")}.disabled(index==0)
+                    Spacer()
+                    Button{vote(false)}label:{Label("Pass",systemImage:"xmark")}.buttonStyle(.bordered)
+                    Button{vote(true)}label:{Label("Like",systemImage:"heart.fill")}.buttonStyle(.borderedProminent)
+                }.disabled(busy).padding(.vertical,6).background(.regularMaterial)
+            }
+        }
+        }
         .task{
             if page==nil && !busy{search()}
             while !Task.isCancelled{
@@ -320,22 +365,48 @@ struct GuestDiscover:View {
             #endif
         }
         .sheet(isPresented:$filters){
-            ScrollView{VStack(alignment:.leading,spacing:16){
-                Text("Refine your looks").font(.title2.weight(.semibold))
-                Text("Brand searches").font(.headline)
-                Text("Browse one brand at a time. Search may include resale and related products.").font(.footnote).foregroundStyle(.secondary)
-                TextField("Find another brand",text:$brandInput)
-                Button("Add and select brand"){
-                    let value=guestUTF16Prefix(brandInput.trimmingCharacters(in:.whitespacesAndNewlines),limit:60)
-                    guard !value.isEmpty else{return}
-                    if let existing=brands.first(where:{$0.caseInsensitiveCompare(value) == .orderedSame}){brand=existing}
-                    else{if brands.count>=12{brands.remove(at:4)};brands.append(value);brand=value}
-                    brandInput="";filters=false;search()
-                }.disabled(brandInput.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                if !brand.isEmpty{Button("Clear brand: "+brand){brand="";filters=false;search()}}
-                TextField("Size",text:$size);TextField("Color",text:$color);TextField("Maximum USD",text:$budget).keyboardType(.numberPad)
-                Button("Show looks"){filters=false;search()}.buttonStyle(.borderedProminent)
-            }.padding(24).textFieldStyle(.roundedBorder)}.presentationDetents([.large])
+            VStack(alignment:.leading,spacing:12){
+                HStack{Text("Filters").font(.title2.bold());Spacer();Button("Reset"){draft=GuestFilters();brandInput=""}}
+                ScrollView{
+                    VStack(alignment:.leading,spacing:16){
+                        Text("Category").font(.headline)
+                        LazyVGrid(columns:[GridItem(.adaptive(minimum:100),spacing:6)],alignment:.leading,spacing:6){
+                            ForEach(guestCategories,id:\.self){c in chip(c.capitalized,selected:draft.category==c){draft.category=c}}
+                        }
+                        Divider()
+                        Text("Brand").font(.headline)
+                        Text("Brand search may include resale and related products.").font(.footnote).foregroundStyle(.secondary)
+                        LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:6)],alignment:.leading,spacing:6){
+                            chip("All brands",selected:draft.brand.isEmpty){draft.brand=""}
+                            ForEach(brands,id:\.self){value in chip(value,selected:draft.brand==value){draft.brand=value}}
+                        }
+                        TextField("Find another brand",text:$brandInput)
+                        Button("Select brand"){
+                            let value=guestUTF16Prefix(brandInput.trimmingCharacters(in:.whitespacesAndNewlines),limit:60)
+                            guard !value.isEmpty else{return}
+                            if let existing=brands.first(where:{$0.caseInsensitiveCompare(value) == .orderedSame}){draft.brand=existing}
+                            else{if brands.count>=12{brands.remove(at:4)};brands.append(value);draft.brand=value}
+                            brandInput=""
+                        }.disabled(brandInput.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        Divider()
+                        Text("Retailer").font(.headline)
+                        chip("All retailers",selected:draft.shop.isEmpty){draft.shop=""}
+                        ForEach(retailers.keys.sorted{(retailers[$0] ?? $0)<(retailers[$1] ?? $1)},id:\.self){domain in
+                            chip(retailers[domain] ?? domain,selected:draft.shop==domain){draft.shop=domain}
+                        }
+                        TextField("Size",text:$draft.size);TextField("Color",text:$draft.color)
+                        TextField("Maximum USD",text:$draft.budget).keyboardType(.numberPad)
+                    }.textFieldStyle(.roundedBorder)
+                }
+                let validBudget=draft.budget.isEmpty || (Int(draft.budget).map{(1...99999).contains($0)} ?? false)
+                if !validBudget{Text("Enter a valid whole-dollar budget.").font(.caption).foregroundStyle(.red)}
+                Button{
+                    let changed=draft != activeFilters
+                    category=draft.category;brand=draft.brand;shop=draft.shop;color=String(draft.color.prefix(40));size=String(draft.size.prefix(40));budget=draft.budget
+                    filters=false;if changed{search()}
+                }label:{Text("Show products").frame(maxWidth:.infinity,minHeight:35)}
+                    .buttonStyle(.borderedProminent).disabled(!validBudget || busy)
+            }.padding(24).presentationDetents([.large])
         }
     }
     private func chip(_ title:String,selected:Bool,action:@escaping ()->Void)->some View{
@@ -416,4 +487,5 @@ private struct GuestGridCard:View{
         }.onDisappear{photo=nil;complete=false}
     }
 }
+
 
