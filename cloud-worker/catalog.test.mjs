@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {createWorker} from './worker.mjs';
 const config={SWAY_CATALOG_ENABLED:'true',SWAY_DEV_TOKEN:'t'.repeat(40),SHOPIFY_CLIENT_ID:'test-id',SHOPIFY_CLIENT_SECRET:'test-secret'};
@@ -216,5 +217,13 @@ test('live failure diagnostics identify phase without leaking secrets or bypassi
     const res=await createWorker(fetcher).fetch(guestReq(),guestEnv);
     assert.equal(res.status,502);const body=await res.json();assert.equal(body.code,code);
     assert.ok(!JSON.stringify(body).includes(secret));assert.ok(!JSON.stringify(body).includes(config.SHOPIFY_CLIENT_SECRET));
+  }
+});
+
+test('both deployment configurations opt in to secure fetch redirect rejection',()=>{
+  for(const file of ['wrangler.jsonc','wrangler.dashboard.jsonc']){
+    const config=JSON.parse(readFileSync(new URL(file,import.meta.url),'utf8'));
+    assert.ok(config.compatibility_flags.includes('fetch_redirect_error'),file);
+    assert.ok(!config.compatibility_flags.includes('no_fetch_redirect_error'),file);
   }
 });
