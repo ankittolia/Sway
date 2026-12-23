@@ -538,6 +538,8 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var source by remember{mutableStateOf<Uri?>(null)}
     var person by remember{mutableStateOf(samplePhoto)}
     var result by remember{mutableStateOf<ImageBitmap?>(null)}
+    var comparison by remember{mutableStateOf("After")}
+    var expanded by remember{mutableStateOf(false)}
     var consent by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
     var loading by remember{mutableStateOf(false)}
@@ -579,14 +581,34 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 val id=item.tryId?:return@Button
                 busy=true;consent=false;message=null
                 scope.launch{
-                    try{val token=getOrEnrollBetaSession(context);val rendered=generateCatalogTryOn(original,token,id);ensureActive();result=rendered}
+                    try{val token=getOrEnrollBetaSession(context);val rendered=generateCatalogTryOn(original,token,id);ensureActive();comparison="After";result=rendered}
                     catch(e:CancellationException){throw e}catch(e:Exception){message=(e as? IllegalStateException)?.message?:"Preview unavailable. Try again later."}
                     finally{busy=false}
                 }
             },modifier=Modifier.fillMaxWidth()){Text("Create preview")}
             if(busy)GuestLoadingBar("Creating your look…")
             message?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-            result?.let{Image(it,"AI appearance preview",Modifier.fillMaxWidth().height(340.dp),contentScale=ContentScale.Fit)}
+            result?.let{rendered->
+                Text("Your new look",fontFamily=FontFamily.Serif,fontSize=28.sp)
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    listOf("Before","After","Compare").forEach{mode->FilterChip(selected=comparison==mode,onClick={comparison=mode},label={Text(mode)})}
+                }
+                if(comparison=="Compare"){
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        listOf("Before" to person,"After" to rendered).forEach{(label,bitmap)->
+                            Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+                                bitmap?.let{Image(it,label,Modifier.fillMaxWidth().aspectRatio(3f/4f).clip(RoundedCornerShape(16.dp)),contentScale=ContentScale.Fit)}
+                                Text(label,style=MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }else{
+                    val shown=if(comparison=="Before")person else rendered
+                    shown?.let{Image(it,comparison,Modifier.fillMaxWidth().height(if(expanded)520.dp else 340.dp).clip(RoundedCornerShape(20.dp)),contentScale=ContentScale.Fit)}
+                    TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Reduce preview" else "Enlarge preview")}
+                }
+                TextButton(onClick={result=null;consent=false;comparison="After"}){Text("Try another preview")}
+            }
             Text("Appearance only, not measured fit. The provider may retain uploads. Your sample photo stays in this app session until removed. Closing may not cancel server work.",style=MaterialTheme.typography.bodySmall)
             TextButton(onClick=onClose){Text("Back to looks")}
         }
