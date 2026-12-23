@@ -261,20 +261,33 @@ class MainActivity : ComponentActivity() {
                         Button(onClick={destination="Discover"}){Text("Explore matches")}
                     }
                     "Mirror" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Text("Your smart mirror",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        Text("Your fitting room",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        Text("See a new look before you shop.",color=muted)
+                        Text("Sample preview · Beta",style=MaterialTheme.typography.labelMedium,color=accent)
                         tryProduct?.let { p ->
                             Text("Selected look · upload its product photo below",fontWeight=FontWeight.Bold)
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){GarmentArt(p,Modifier.size(88.dp).clip(RoundedCornerShape(16.dp)));Text(p.title,fontSize=20.sp)}
                             TextButton(onClick={tryProduct=null;destination="Discover"}){Text("Change look")}
                         }
-                        Text("1 · Choose a sample person photo",fontWeight=FontWeight.Bold)
-                        preview?.let { Image(it,"Your body photo",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit) }
-                        Button(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text(if(preview==null) "Choose body photo" else "Replace body photo")}
-                        if(photoError) Text("Unable to load photo.")
-                        Text("2 · Choose the garment",fontWeight=FontWeight.Bold)
-                        garmentPreview?.let{Image(it,"Garment reference",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)}
-                        Button(onClick={garmentPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text("Choose garment photo")}
-                        if(garmentError) Text("Unable to load garment photo.")
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                            listOf(true,false).forEach { personSlot ->
+                                val bitmap=if(personSlot)preview else garmentPreview
+                                Surface(shape=RoundedCornerShape(22.dp),color=panel,modifier=Modifier.weight(1f).clickable{
+                                    if(personSlot)picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    else garmentPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }){
+                                    Column(Modifier.padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Box(Modifier.fillMaxWidth().aspectRatio(3f/4f).clip(RoundedCornerShape(14.dp)).background(bg),contentAlignment=Alignment.Center){
+                                            if(bitmap!=null)Image(bitmap,if(personSlot)"Person sample" else "Garment sample",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                                            else Text("+",fontSize=42.sp,color=accent)
+                                        }
+                                        Text(if(personSlot)"Person photo" else "Garment photo",fontWeight=FontWeight.Bold)
+                                        Text(if(bitmap==null)"Tap to add" else "Tap to replace",style=MaterialTheme.typography.labelSmall,color=muted)
+                                    }
+                                }
+                            }
+                        }
+                        if(photoError||garmentError)Text("Unable to load a photo. Please choose another.")
                         if(tryOnEnabled){
                             Text("Garment type",fontWeight=FontWeight.Medium)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -287,11 +300,11 @@ class MainActivity : ComponentActivity() {
                                     FilterChip(selected=photoType==value,onClick={photoType=value;selectedResult=null;consent=false},label={Text(label)})
                                 }
                             }
-                            Text("3 · Try on",fontWeight=FontWeight.Bold)
-                            Text("Sample-only beta · use only non-sensitive sample images. Photos go to the configured Hugging Face service.")
+                            Text("Ready to try?",fontWeight=FontWeight.Bold)
+                            Text("Use only non-sensitive sample images. Photos are sent to Hugging Face.",style=MaterialTheme.typography.bodySmall)
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Checkbox(checked=consent,onCheckedChange={consent=it})
-                                Text("These are non-sensitive sample photos I have permission to use. I agree to send them to the configured cloud AI provider for this preview.")
+                                Text("I have permission to use these sample photos and send them to the cloud AI provider.",style=MaterialTheme.typography.bodySmall)
                             }
                             Button(enabled=preview!=null&&garmentPreview!=null&&consent,onClick={
                                 val person=preview ?: return@Button
@@ -347,11 +360,6 @@ class MainActivity : ComponentActivity() {
                             TextButton(onClick={clearResults();photo=null;preview=null;garmentUri=null;garmentPreview=null;consent=false;generationError=null}){Text("Clear images and results")}
                             if(activeJob!=null) Text("Clearing discards local results and cancels waiting looks. An already sent request may still finish and count toward your allowance.",fontSize=12.sp)
                         }else Text("AI generation is available only in the development build.")
-                        listOf("Live AR","360° precision fitting").forEach { mode ->
-                            Surface(shape=RoundedCornerShape(20.dp),color=panel,modifier=Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(20.dp)){Text(mode,fontSize=22.sp);Text("Coming later · engine not connected")}
-                            }
-                        }
                     }
                     "Collection" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,collectionOnly=true,onExplore={destination="Discover"})
                     "Sample collection" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
