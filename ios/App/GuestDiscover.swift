@@ -13,7 +13,7 @@ private struct GuestFailure: LocalizedError {
     let message:String
     var errorDescription:String? { message }
 }
-private struct GuestLook: Identifiable, Equatable {
+struct GuestLook: Identifiable, Equatable {
     let id:String
     let title:String
     let seller:String
@@ -184,7 +184,7 @@ struct GuestDiscover:View {
     let onSamples:()->Void
     var preferredCategory:String="All"
     var preferredBudgetCents:Int=15000
-    init(onSamples:@escaping ()->Void,preferredCategory:String="All",preferredBudgetCents:Int=15000){self.onSamples=onSamples;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents}
+    init(onSamples:@escaping ()->Void,preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,onExplore:@escaping ()->Void={}){self.onSamples=onSamples;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.onExplore=onExplore}
     @State private var query=""
     @State private var category="all"
     @State private var brand=""
@@ -223,8 +223,11 @@ struct GuestDiscover:View {
     @State private var attemptedCursor:String?
     @State private var status=""
     @State private var retailers:[String:String]=[:]
-    @State private var saved:[String:GuestLook]=[:]
-    @State private var showSaved=false
+    @Binding var saved:[String:GuestLook]
+    let collectionOnly:Bool
+    let onExplore:()->Void
+    @State private var localSaved=false
+    private var showSaved:Bool{collectionOnly || localSaved}
     @State private var showOutfits=false
     @State private var outfitRotation=0
     @State private var selectedTry:GuestLook?
@@ -289,7 +292,7 @@ struct GuestDiscover:View {
         GeometryReader{viewport in
         ScrollView{
             VStack(alignment:.leading,spacing:12){
-                HStack{Text(showSaved ? "Your collection":(gridMode ? "Discover":"For you")).font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
+                HStack{Text(showSaved ? "Your collection":(gridMode ? "Discover":"For you")).font(.system(size:24,design:.serif));Spacer();Button{if collectionOnly{onExplore()}else{localSaved.toggle()}}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
                 if !showSaved{Button("Test virtual try-on with samples",action:onSamples).buttonStyle(.bordered)}
                 if showSaved{
                     Text("\(saved.count) pieces you love").font(.subheadline).foregroundStyle(.secondary)
@@ -313,7 +316,7 @@ struct GuestDiscover:View {
                     }
 
                     }else if saved.isEmpty{
-                        VStack(spacing:12){Image(systemName:"heart").font(.system(size:48)).foregroundStyle(.pink);Text("Find something you love").font(.title2.bold());Text("Swipe right to save your favorites.").foregroundStyle(.secondary);Button("Explore looks"){showSaved=false}.buttonStyle(.borderedProminent)}.frame(maxWidth:.infinity).padding(.vertical,48)
+                        VStack(spacing:12){Image(systemName:"heart").font(.system(size:48)).foregroundStyle(.pink);Text("Find something you love").font(.title2.bold());Text("Swipe right to save your favorites.").foregroundStyle(.secondary);Button("Explore looks"){if collectionOnly{onExplore()}else{localSaved=false}}.buttonStyle(.borderedProminent)}.frame(maxWidth:.infinity).padding(.vertical,48)
                     }else{
                         LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:14){
                             ForEach(saved.values.sorted{$0.title<$1.title}){item in
@@ -472,7 +475,7 @@ struct GuestDiscover:View {
                 }
             }
         }
-        .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];saved=[:];tasteHistory=[];retailers=[:];showSaved=false}
+        .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];tasteHistory=[];retailers=[:];localSaved=false}
         .sheet(item:$detail){item in
             GuestProductDetails(item:item,saved:saved[item.id] != nil,onSave:{
                 if saved[item.id] != nil{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
