@@ -148,15 +148,30 @@ private func outfitRole(_ look:GuestLook)->Int{
     if has("shirt","tee","t-shirt","hoodie","sweater","blouse","top"){return 1}
     return 0
 }
+private func outfitCompatibility(_ a:GuestLook,_ b:GuestLook)->Int{
+    let colors:Set<String>=["black","white","gray","grey","navy","beige","cream","brown","red","pink","green","blue","yellow","purple","orange"]
+    let neutrals:Set<String>=["black","white","gray","grey","navy","beige","cream","brown"]
+    let x=Set(a.title.lowercased().components(separatedBy:guestWordSeparator)).intersection(colors)
+    let y=Set(b.title.lowercased().components(separatedBy:guestWordSeparator)).intersection(colors)
+    if x.isEmpty || y.isEmpty{return 0}
+    if !x.isDisjoint(with:neutrals) || !y.isDisjoint(with:neutrals){return 3}
+    return x.isDisjoint(with:y) ? -1:2
+}
 private func savedOutfit(_ looks:[GuestLook],rotation:Int)->[GuestLook]{
     let sorted=looks.sorted{$0.id<$1.id}
     let tops=sorted.filter{outfitRole($0)==1}, bottoms=sorted.filter{outfitRole($0)==2}
     let dresses=sorted.filter{outfitRole($0)==4}, layers=sorted.filter{outfitRole($0)==3}
     var base:[GuestLook]=[]
     if !tops.isEmpty && !bottoms.isEmpty && (dresses.isEmpty || rotation%2==0){
-        base=[tops[(rotation/2)%tops.count],bottoms[(rotation/2+rotation%2)%bottoms.count]]
+        let top=tops[(rotation/2)%tops.count]
+        let matches=bottoms.sorted{let a=outfitCompatibility(top,$0),b=outfitCompatibility(top,$1);return a==b ? $0.id<$1.id:a>b}
+        base=[top,matches[(rotation/2/tops.count)%matches.count]]
     }else if !dresses.isEmpty{base=[dresses[(rotation/2)%dresses.count]]}
-    if !base.isEmpty && !layers.isEmpty{base.append(layers[rotation%layers.count])}
+    if !base.isEmpty && !layers.isEmpty{let matches=layers.sorted{left,right in
+        let a=base.reduce(0){$0+outfitCompatibility($1,left)}
+        let b=base.reduce(0){$0+outfitCompatibility($1,right)}
+        return a==b ? left.id<right.id:a>b
+    };base.append(matches[rotation%matches.count])}
     return base
 }
 private struct GuestTasteVote { let id:String;let tags:Set<String>;let keep:Bool }
@@ -304,6 +319,7 @@ struct GuestDiscover:View {
                     if showOutfits{
                     let outfit=savedOutfit(Array(saved.values),rotation:outfitRotation)
                     Text("Outfit builder").font(.title2)
+                    Text("Mix saved pieces with color-aware suggestions.").font(.caption).foregroundStyle(.secondary)
                     if outfit.isEmpty{Text("Save a top and bottom, or a dress, to build an outfit.")}
                     else{
                         HStack(alignment:.top,spacing:8){
