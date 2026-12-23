@@ -1,7 +1,10 @@
 // Operator-curated permissions for exact retailer variant images.
 // No client-provided URL is ever fetched; default is an empty allowlist.
 export function approvedGarments(env) {
-  if (env.SWAY_CATALOG_ENABLED !== 'true' || env.SWAY_SAMPLE_ONLY !== 'true' || (env.SWAY_PROVIDER || 'huggingface') !== 'huggingface'
+  const provider = env.SWAY_PROVIDER || 'huggingface';
+  const eligibleProvider = provider === 'huggingface' || (provider === 'hf-dedicated'
+    && env.SWAY_BETA_ENABLED === 'true' && env.SWAY_BETA_CATALOG_TRY_ON_ENABLED === 'true');
+  if (env.SWAY_CATALOG_ENABLED !== 'true' || env.SWAY_SAMPLE_ONLY !== 'true' || !eligibleProvider
       || !env.HF_TOKEN || typeof env.SWAY_APPROVED_GARMENTS !== 'string'
       || env.SWAY_APPROVED_GARMENTS.length > 32000) return [];
   try {

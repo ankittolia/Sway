@@ -126,6 +126,8 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
 @Composable internal fun GuestDiscover(onSamples:()->Unit,preferredCategory:String="All",preferredBudgetCents:Int=15000){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
+    var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
+    val brands=remember{mutableStateListOf("Zara","H&M","Banana Republic","Old Navy")}
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
     var filters by remember{mutableStateOf(false)};var showSaved by remember{mutableStateOf(false)}
     var gridMode by remember{mutableStateOf(false)};val gridState=rememberLazyGridState()
@@ -141,7 +143,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         if(busy || (next&&paging))return
         val dollars=budget.trim().toIntOrNull()
         if(!next&&budget.isNotBlank()&&(dollars==null||dollars !in 1..99999)){status="Enter a valid whole-dollar budget.";return}
-        val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to q.trim(),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
+        val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to listOf(brand,q.trim().take((120-brand.length-(if(brand.isBlank())0 else 1)).coerceAtLeast(0))).filter{it.isNotBlank()}.joinToString(" "),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
         if(!next){page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null;scope.launch{gridState.scrollToItem(0)}}
         else attemptedCursor=page?.cursor
         job?.cancel();val id=++generation;busy=!next;paging=next;status=""
@@ -210,9 +212,13 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(saved.isEmpty())Text("Save a look to revisit it here.")
             saved.values.forEach{item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
         }else{
-            TextField(q,{q=it.take(120)},placeholder={Text("Find your next look")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={load()}))
+            TextField(q,{q=it.take(120)},placeholder={Text("Search styles, colors or brands")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={load()}))
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){FilledTonalButton(onClick={load()},enabled=!busy){Text("Search")};OutlinedButton(enabled=!busy,onClick={filters=true}){Text("Filters")};Spacer(Modifier.weight(1f));TextButton(onClick={gridMode=!gridMode;if(!gridMode)index=gridState.firstVisibleItemIndex.coerceAtMost((page?.looks?.lastIndex?:0).coerceAtLeast(0)) else scope.launch{gridState.scrollToItem(index.coerceAtMost((page?.looks?.lastIndex?:0).coerceAtLeast(0)))}}){Text(if(gridMode)"Swipe" else "Grid")}}
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){guestCategories.forEach{c->FilterChip(selected=category==c,enabled=!busy,onClick={category=c;load()},label={Text(c.replaceFirstChar{it.uppercase()})})}}
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                FilterChip(selected=brand.isEmpty(),enabled=!busy,onClick={brand="";load()},label={Text("All brands")})
+                brands.forEach{value->FilterChip(selected=brand==value,enabled=!busy,onClick={brand=value;load()},label={Text(value)})}
+            }
             if(retailers.isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=shop.isEmpty(),enabled=!busy,onClick={shop="";load()},label={Text("All retailers")})
                 retailers.entries.sortedBy{it.value}.forEach{(domain,name)->FilterChip(selected=shop==domain,enabled=!busy,onClick={shop=domain;load()},label={Text(name)})}
@@ -220,6 +226,17 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(filters)ModalBottomSheet(onDismissRequest={filters=false}){
                 Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Text("Refine your looks",style=MaterialTheme.typography.headlineSmall)
+                    Text("Brand searches",style=MaterialTheme.typography.titleMedium)
+                    Text("Browse one brand at a time. Search may include resale and related products.")
+                    OutlinedTextField(brandInput,{brandInput=it.take(60)},label={Text("Find another brand")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    TextButton(enabled=brandInput.isNotBlank(),onClick={
+                        val value=brandInput.trim()
+                        val existing=brands.firstOrNull{it.equals(value,ignoreCase=true)}
+                        if(existing==null&&brands.size>=12){val evicted=brands.removeAt(4);if(brand==evicted)brand=""}
+                        if(existing==null)brands.add(value)
+                        brand=existing?:value;brandInput="";filters=false;load()
+                    }){Text("Add and select brand")}
+                    if(brand.isNotEmpty())TextButton(onClick={brand="";filters=false;load()}){Text("Clear brand: "+brand)}
                     OutlinedTextField(size,{size=it.take(40)},label={Text("Size")},singleLine=true)
                     OutlinedTextField(color,{color=it.take(40)},label={Text("Color")},singleLine=true)
                     OutlinedTextField(budget,{budget=it.take(5)},label={Text("Maximum USD")},singleLine=true)
