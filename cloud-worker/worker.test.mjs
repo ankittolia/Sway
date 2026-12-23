@@ -144,3 +144,46 @@ test('non-JPEG, oversized and failed garment fetch never reach GPU',async()=>{
     assert.equal(res.status,502);assert.equal(calls,1);
   }
 });
+
+const dedicatedCatalogEnv={...hfEnv,SWAY_CATALOG_ENABLED:'true',SWAY_BETA_CATALOG_TRY_ON_ENABLED:'true',SWAY_APPROVED_GARMENTS:JSON.stringify([approvedEntry])};
+test('dedicated catalog pilot requires explicit opt-in and current permission',async()=>{
+  const w=createWorker(noCalls);
+  for(const override of [
+    {SWAY_BETA_CATALOG_TRY_ON_ENABLED:'false'},
+    {SWAY_APPROVED_GARMENTS:'[]'},
+    {SWAY_APPROVED_GARMENTS:JSON.stringify([{...approvedEntry,expires_at:'2000-01-01'}])}
+  ])assert.equal((await w.fetch(await catalogRequest({auth:invite}),{...dedicatedCatalogEnv,...override})).status,403);
+  assert.equal((await w.fetch(await catalogRequest({auth:token}),dedicatedCatalogEnv)).status,401);
+  assert.equal((await w.fetch(await catalogRequest({auth:invite,consent:'false'}),dedicatedCatalogEnv)).status,400);
+  assert.equal((await w.fetch(await catalogRequest({auth:invite,extra:{garment:jpeg}}),dedicatedCatalogEnv)).status,400);
+});
+test('dedicated approved catalog rendering reserves quota exactly once before image fetch',async()=>{
+  const calls=[];
+  const w=createWorker(async(url,init)=>{
+    calls.push(String(url));
+    if(calls.length===1){assert.match(String(url),/sway_reserve_beta_try_on$/);return Response.json('ok');}
+    if(calls.length===2){
+      assert.equal(url,approvedEntry.image_url);
+      assert.equal(init.headers.Authorization,undefined);
+      assert.equal(init.redirect,'error');
+      return new Response(await jpeg.arrayBuffer(),{headers:{'Content-Type':'image/jpeg'}});
+    }
+    assert.equal(url,hfEnv.HF_DEDICATED_URL);
+    assert.equal(init.headers.Authorization,'Bearer hf_server_only');
+    assert.equal(init.body.get('category'),'tops');
+    assert.equal(init.body.get('photo_type'),'flat-lay');
+    assert.equal(init.body.get('sample_consent'),'true');
+    return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/png'}});
+  });
+  const res=await w.fetch(await catalogRequest({auth:invite}),dedicatedCatalogEnv);
+  assert.equal(res.status,200);assert.equal(calls.length,3);
+  assert.equal(res.headers.get('Cache-Control'),'no-store');
+});
+test('dedicated catalog quota rejection never fetches garment or invokes GPU',async()=>{
+  for(const [decision,status] of [['limit',429],['paused',503],['unauthorized',401]]){
+    let calls=0;
+    const w=createWorker(async(url)=>{calls++;assert.match(String(url),/sway_reserve_beta_try_on$/);return Response.json(decision);});
+    assert.equal((await w.fetch(await catalogRequest({auth:invite}),dedicatedCatalogEnv)).status,status);
+    assert.equal(calls,1);
+  }
+});
