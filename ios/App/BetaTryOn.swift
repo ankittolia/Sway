@@ -174,7 +174,7 @@ struct BetaTryOn: View {
                 personPick=nil; garmentPick=nil; person=nil; samplePhoto=nil; garment=nil; reset()
             }.disabled(busy)
         }
-        .task(id:personPick) { person=samplePhoto; reset(); if let pick = personPick { do { let d = try await load(pick); try Task.checkCancellation(); person=d;samplePhoto=d } catch is CancellationError {} catch { if !Task.isCancelled { message="Could not load sample image." } } } }
+        .task(id:personPick) { person=samplePhoto; reset(); if let pick = personPick { person=nil;samplePhoto=nil; do { let d = try await load(pick); try Task.checkCancellation(); person=d;samplePhoto=d } catch is CancellationError {} catch { if !Task.isCancelled { message="Could not load sample image." } } } }
         .task(id:garmentPick) { garment=nil; reset(); if let pick = garmentPick { do { let d = try await load(pick); try Task.checkCancellation(); garment=d } catch is CancellationError {} catch { if !Task.isCancelled { message="Could not load sample image." } } } }
         .onChange(of:category) { _,_ in reset() }
         .onChange(of:photoType) { _,_ in reset() }
@@ -210,7 +210,7 @@ struct BetaTryOn: View {
                       let width=props[kCGImagePropertyPixelWidth] as? Int, let height=props[kCGImagePropertyPixelHeight] as? Int,
                       (1...2048).contains(width), (1...2048).contains(height),
                       let image=UIImage(data:data) else { throw BetaFailure("Unexpected preview dimensions.") }
-                comparison="After";result=image
+                comparison="After";expanded=false;result=image
             } catch is CancellationError {} catch { if !Task.isCancelled { message=(error as? BetaFailure)?.errorDescription ?? "Cloud preview unavailable. Try again later." } }
         }
     }
