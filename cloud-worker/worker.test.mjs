@@ -103,10 +103,10 @@ test('Remote pause and re-enable take effect without rebuilding the Worker',asyn
 
 const approvedEntry={id:'jacket-pilot',product_id:'p1',variant_id:'v1',seller_domain:'merchant.example',image_url:'https://cdn.shopify.com/s/files/1/2/jacket.jpg?v=1',category:'tops',photo_type:'flat-lay',permission_ref:'test-license-only',expires_at:'2099-01-01T00:00:00Z'};
 const pilotEnv={...env,SWAY_CATALOG_ENABLED:'true',SWAY_APPROVED_GARMENTS:JSON.stringify([approvedEntry])};
-async function catalogRequest({id='jacket-pilot',auth=token,consent='true',extra={}}={}){
+async function catalogRequest({id='jacket-pilot',auth=token,consent='true',extra={},path='/v1/try-on'}={}){
   const form=new FormData();form.set('person',jpeg);form.set('sample_consent',consent);form.set('catalog_item',id);
   for(const [key,value] of Object.entries(extra))form.set(key,value);
-  const draft=new Request('https://sway.test/v1/try-on',{method:'POST',body:form});const body=await draft.arrayBuffer();
+  const draft=new Request('https://sway.test'+path,{method:'POST',body:form});const body=await draft.arrayBuffer();
   return new Request(draft.url,{method:'POST',headers:{'Content-Type':draft.headers.get('Content-Type'),'content-length':String(body.byteLength),authorization:'Bearer '+auth},body});
 }
 test('catalog try-on resolves exact approved JPEG server-side then invokes existing GPU provider',async()=>{
@@ -214,5 +214,32 @@ test('guest enrollment sends only a digest to private RPC, never calls GPU',asyn
     });
     const r=await w.fetch(enrollRequest(),guestEnv);
     assert.equal(r.status,status);assert.equal(calls,1);assert.equal(r.headers.get('Cache-Control'),'no-store');
+  }
+});
+
+
+test('guest retailer render is gated, consented, quota-protected and cannot use loose images',async()=>{
+  const path='/v1/beta/catalog-try-on';
+  const env={...dedicatedCatalogEnv,...guestEnv,SWAY_PUBLIC_CATALOG_ENABLED:'true',SHOPIFY_CLIENT_ID:'test',SHOPIFY_CLIENT_SECRET:'test',SWAY_DEV_TOKEN:token,SWAY_GUEST_CATALOG_TRY_ON_ENABLED:'true'};
+  const w=createWorker(noCalls);
+  for(const override of [{SWAY_GUEST_CATALOG_TRY_ON_ENABLED:'false'},{SWAY_GUEST_ENROLL_ENABLED:'false'},{SWAY_PROVIDER:'huggingface'},{SWAY_BETA_CATALOG_TRY_ON_ENABLED:'false'}]){
+    assert.equal((await w.fetch(await catalogRequest({path,auth:invite}),{...env,...override})).status,503);
+  }
+  for(const [input,status] of [[{auth:token},401],[{consent:'false'},400],[{id:'unknown'},403],[{extra:{garment:jpeg}},400],[{extra:{category:'tops'}},400]]){
+    assert.equal((await w.fetch(await catalogRequest({path,auth:invite,...input}),env)).status,status);
+  }
+  const loose=await request({auth:invite});assert.equal((await w.fetch(new Request('https://sway.test'+path,{method:'POST',headers:loose.headers,body:await loose.arrayBuffer()}),env)).status,400);
+  const calls=[];
+  const render=createWorker(async(url,init)=>{
+    calls.push(String(url));
+    if(calls.length===1){assert.match(String(url),/sway_reserve_beta_try_on$/);return Response.json('ok');}
+    if(calls.length===2){assert.equal(url,approvedEntry.image_url);assert.equal(init.headers.Authorization,undefined);return new Response(await jpeg.arrayBuffer(),{headers:{'Content-Type':'image/jpeg'}});}
+    assert.equal(url,hfEnv.HF_DEDICATED_URL);assert.equal(init.body.get('category'),'tops');
+    return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/png'}});
+  });
+  assert.equal((await render.fetch(await catalogRequest({path,auth:invite}),env)).status,200);assert.equal(calls.length,3);
+  for(const decision of ['unauthorized','paused','limit']){
+    const denied=[];const worker=createWorker(async(url)=>{denied.push(String(url));return Response.json(decision)});
+    assert.equal((await worker.fetch(await catalogRequest({path,auth:invite}),env)).status,({unauthorized:401,paused:503,limit:429})[decision]);assert.equal(denied.length,1);assert.match(denied[0],/sway_reserve_beta_try_on$/);
   }
 });

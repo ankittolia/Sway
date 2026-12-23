@@ -26,6 +26,7 @@ private struct GuestLook: Identifiable {
     let currency:String
     let rating:Double?
     let reviews:Int
+    let tryId:String?
 }
 private struct GuestPage { let looks:[GuestLook]; let cursor:String? }
 private func safeGuestURL(_ raw:String?)->URL? {
@@ -78,12 +79,17 @@ private func guestPage(params:[String:String]) async throws -> GuestPage{
         guard let pid=p["id"] as? String,let title=p["title"] as? String,let offers=p["offers"] as? [[String:Any]] else{continue}
         for o in offers.prefix(50){
             guard o["id"] is String,let seller=o["seller"] as? [String:Any],let name=seller["name"] as? String,let domain=seller["domain"] as? String,let link=safeGuestURL(o["url"] as? String),let price=o["price"] as? [String:Any],let amount=price["amount"] as? Int,let currency=price["currency"] as? String else{continue}
-            let id="\(pid):\(domain)";guard seen.insert(id).inserted else{continue}
+            #if DEBUG
+            let tryId = (root["try_on_allowed"] as? Bool == true ? o["try_on_id"] as? String : nil).flatMap{$0.range(of:"^[A-Za-z0-9_-]{1,80}$",options:.regularExpression) == nil ? nil : $0}
+            #else
+            let tryId:String? = nil
+            #endif
+            let id="\(pid):\(domain)"+(tryId.map{":approved:"+$0} ?? "");guard seen.insert(id).inserted else{continue}
             let optionText=(o["options"] as? [[String:Any]] ?? []).compactMap{opt->String? in guard let n=opt["name"] as? String,let v=opt["label"] as? String else{return nil};return n+": "+v}.joined(separator:" · ")
             let image=safeGuestURL(o["image_url"] as? String) ?? safeGuestURL(p["image_url"] as? String)
             let formatter=NumberFormatter();formatter.numberStyle = .currency;formatter.currencyCode=currency
             let label=formatter.string(from:NSNumber(value:Double(amount)/100)) ?? "\(currency) \(Double(amount)/100)"
-            looks.append(GuestLook(id:id,title:title,seller:name,domain:domain,price:label,options:optionText,link:link,image:image,cents:amount,currency:currency,rating:(o["rating"] as? [String:Any])?["value"] as? Double,reviews:(o["rating"] as? [String:Any])?["count"] as? Int ?? 0))
+            looks.append(GuestLook(id:id,title:title,seller:name,domain:domain,price:label,options:optionText,link:link,image:image,cents:amount,currency:currency,rating:(o["rating"] as? [String:Any])?["value"] as? Double,reviews:(o["rating"] as? [String:Any])?["count"] as? Int ?? 0,tryId:tryId))
         }
     }
     return GuestPage(looks:looks,cursor:root["next_cursor"] as? String)
@@ -148,6 +154,7 @@ struct GuestDiscover:View {
     @State private var retailers:[String:String]=[:]
     @State private var saved:[String:GuestLook]=[:]
     @State private var showSaved=false
+    @State private var selectedTry:GuestLook?
     @State private var photos:[URL:UIImage]=[:]
     @State private var unavailable=Set<URL>()
     @State private var work:Task<Void,Never>?
@@ -206,7 +213,7 @@ struct GuestDiscover:View {
                 if showSaved{
                     if saved.isEmpty{Text("Save a look to revisit it here.")}
                     ForEach(saved.values.sorted{$0.title<$1.title}){item in
-                        HStack{Text(item.title+" · "+item.seller);Spacer();Link("Shop",destination:item.link);Button("Remove"){saved.removeValue(forKey:item.id)}}
+                        HStack{Text(item.title+" · "+item.seller);Spacer();if item.tryId != nil {Button("Try on"){selectedTry=item}};Link("Shop",destination:item.link);Button("Remove"){saved.removeValue(forKey:item.id)}}
                     }
                 }else{
                     HStack{Image(systemName:"magnifyingglass");TextField("Search styles, colors or brands",text:$query).submitLabel(.search).onSubmit{search()}}.padding(14).background(.secondary.opacity(0.12),in:Capsule()).disabled(busy)
@@ -227,7 +234,7 @@ struct GuestDiscover:View {
                                 GuestGridCard(item:item,saved:saved[item.id] != nil,onSave:{
                                     if saved[item.id] != nil{saved.removeValue(forKey:item.id)}
                                     else if saved.count<100{saved[item.id]=item}
-                                }).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
+                                },onTry:{selectedTry=item}).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
                                     guard nearTail.contains(item.id),let cursor=page?.cursor,cursor != attemptedCursor else{return}
                                     do{try await Task.sleep(for:.milliseconds(550))}catch{return}
                                     if gridMode && !showSaved && page?.cursor==cursor && cursor != attemptedCursor{search(next:true)}
@@ -260,6 +267,7 @@ struct GuestDiscover:View {
                             Text(look.title).font(.system(size:25,design:.serif));Text(look.seller+" · "+look.price)
                             if let rating=look.rating,look.reviews>0{Text("★ \(rating,specifier:"%.1f") · \(look.reviews) reviews").font(.caption).foregroundStyle(.secondary)}
                             if !look.options.isEmpty{Text(look.options).font(.caption)}
+                            if look.tryId != nil {Button("Try on me"){selectedTry=look}.buttonStyle(.borderedProminent)}
                             Link(destination:look.link){Text("Shop at retailer").frame(maxWidth:.infinity,minHeight:34)}.buttonStyle(.borderedProminent)
                         }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24))
                         HStack{Button("Undo"){undoVote()}.disabled(index==0);Spacer();Button("Pass"){vote(false)};Button("Save"){vote(true)}.buttonStyle(.borderedProminent)}.disabled(busy)
@@ -283,7 +291,7 @@ struct GuestDiscover:View {
             if page==nil && !busy{search()}
             while !Task.isCancelled{
                 do{try await Task.sleep(for:.seconds(300))}catch{return}
-                generation=UUID();work?.cancel();busy=false;paging=false;saved=[:];retailers=[:];page=nil;index=0;photos=[:];unavailable=[];showSaved=false;search()
+                selectedTry=nil;generation=UUID();work?.cancel();busy=false;paging=false;saved=[:];retailers=[:];page=nil;index=0;photos=[:];unavailable=[];showSaved=false;search()
             }
         }
         .task(id:photoURLs){
@@ -300,6 +308,17 @@ struct GuestDiscover:View {
             }
         }
         .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];saved=[:];tasteHistory=[];retailers=[:];showSaved=false}
+        .sheet(item:$selectedTry){item in
+            #if DEBUG
+            NavigationStack {
+                ScrollView { BetaTryOn(catalogId:item.tryId,catalogTitle:item.title+" · "+item.seller+" · "+item.options).padding(20) }
+                    .navigationTitle("Your mirror")
+                    .toolbar { ToolbarItem(placement:.cancellationAction){Button("Done"){selectedTry=nil}} }
+            }
+            #else
+            Text("Try-on is not available in this build.")
+            #endif
+        }
         .sheet(isPresented:$filters){
             ScrollView{VStack(alignment:.leading,spacing:16){
                 Text("Refine your looks").font(.title2.weight(.semibold))
@@ -370,6 +389,7 @@ private struct GuestGridCard:View{
     let item:GuestLook
     let saved:Bool
     let onSave:()->Void
+    let onTry:()->Void
     @State private var photo:UIImage?
     @State private var complete=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -387,6 +407,7 @@ private struct GuestGridCard:View{
             Text(item.seller).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Link(destination:item.link){Text(item.title).font(.subheadline).lineLimit(2).foregroundStyle(.primary)}
             HStack{Text(item.price).font(.subheadline);Spacer();Button(action:onSave){Image(systemName:saved ? "heart.fill":"heart").frame(minWidth:44,minHeight:44)}.buttonStyle(.plain).accessibilityLabel(saved ? "Remove saved look":"Save look")}
+            if item.tryId != nil {Button("Try on",action:onTry).buttonStyle(.bordered)}
         }
         .task(id:item.image){
             complete=false;photo=nil
@@ -395,3 +416,4 @@ private struct GuestGridCard:View{
         }.onDisappear{photo=nil;complete=false}
     }
 }
+

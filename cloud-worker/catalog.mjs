@@ -101,7 +101,7 @@ function normalize(result,env){
   const cursor=result.pagination?.has_next_page===true?str(result.pagination.cursor,2048):null;
   return {source:'shopify',products,next_cursor:cursor,partial:products.length!==result.products.length,try_on_allowed:products.some(p=>p.offers.some(o=>!!o.try_on_id))};
 }
-export function createCatalog(fetcher){
+export function createCatalog(fetcher,guestTryOnConfigured=()=>false){
   // Isolate-local token cache only; no catalog data cache or persistence.
   let cached=null,pending=null,active=false,lastSearch=0;
   async function token(env){
@@ -153,8 +153,8 @@ export function createCatalog(fetcher){
       if(data?.jsonrpc!=='2.0'||data.id!==1||data.error||data.result?.isError)fail(502,'Catalog provider rejected search','RPC_REJECTED');
       stage='NORMALIZE';
       const result=normalize(data.result?.structuredContent,env);
-      if(guest){
-        // Guest listings cannot grant GPU access, even for an approved operator fixture.
+      if(guest&&!guestTryOnConfigured(env)){
+        // Expose approved opaque IDs only in the explicitly enabled dedicated guest pilot.
         for(const p of result.products)for(const o of p.offers)delete o.try_on_id;
         result.try_on_allowed=false;
       }
@@ -169,5 +169,6 @@ export function createCatalog(fetcher){
     finally{if(admitted)active=false;}
   };
 }
+
 
 

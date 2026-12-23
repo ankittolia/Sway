@@ -41,17 +41,26 @@ private fun jpeg(image: ImageBitmap): ByteArray {
     } finally { if(bitmap !== source) bitmap.recycle() }
 }
 
-internal suspend fun generateTryOn(person:ImageBitmap, garment:ImageBitmap, token:String, category:String, photoType:String):ImageBitmap = withContext(Dispatchers.IO) {
+internal suspend fun generateTryOn(person:ImageBitmap, garment:ImageBitmap, token:String, category:String, photoType:String):ImageBitmap =
+    renderTryOn(person,garment,token,category,photoType,null)
+
+internal suspend fun generateCatalogTryOn(person:ImageBitmap, token:String, catalogId:String):ImageBitmap =
+    renderTryOn(person,null,token,null,null,catalogId)
+
+private suspend fun renderTryOn(person:ImageBitmap, garment:ImageBitmap?, token:String, category:String?, photoType:String?, catalogId:String?):ImageBitmap = withContext(Dispatchers.IO) {
     require(token.length in 32..256 && token.none { it.isWhitespace() }) { "SWAY session unavailable." }
-    require(category in listOf("tops","bottoms","one-pieces") && photoType in listOf("flat-lay","model"))
+    if(catalogId!=null)require(catalogId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) else require(garment!=null && category in listOf("tops","bottoms","one-pieces") && photoType in listOf("flat-lay","model"))
     val boundary="sway-"+UUID.randomUUID().toString()
     val body=ByteArrayOutputStream()
     fun text(value:String) { body.write(value.toByteArray(Charsets.UTF_8)) }
     fun field(name:String,value:String) { text("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n") }
     fun file(name:String,image:ImageBitmap) { text("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"; filename=\"$name.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n");body.write(jpeg(image));text("\r\n") }
-    field("sample_consent","true");field("category",category);field("photo_type",photoType);file("person",person);file("garment",garment);text("--$boundary--\r\n")
+    field("sample_consent","true");file("person",person)
+    if(catalogId!=null)field("catalog_item",catalogId)
+    else {field("category",requireNotNull(category));field("photo_type",requireNotNull(photoType));file("garment",requireNotNull(garment))}
+    text("--$boundary--\r\n")
     val payload=body.toByteArray()
-    val conn=URL(endpoint).openConnection() as HttpURLConnection
+    val conn=URL(if(catalogId!=null) endpoint.substringBeforeLast("/")+"/beta/catalog-try-on" else endpoint).openConnection() as HttpURLConnection
     try {
         conn.instanceFollowRedirects=false;conn.requestMethod="POST";conn.connectTimeout=10000;conn.readTimeout=195000;conn.doOutput=true
         conn.setRequestProperty("Authorization","Bearer $token");conn.setRequestProperty("Content-Type","multipart/form-data; boundary=$boundary");conn.setFixedLengthStreamingMode(payload.size)
@@ -59,6 +68,7 @@ internal suspend fun generateTryOn(person:ImageBitmap, garment:ImageBitmap, toke
         when(conn.responseCode) {
             200 -> Unit
             401 -> error("Your SWAY beta session is not authorized.")
+            403 -> error("This retailer garment is no longer approved for try-on.")
             429 -> error("Try-on allowance reached or GPU queue busy. Try again later.")
             503 -> error("Cloud preview is paused or not configured.")
             else -> error("Couldn't create a preview. Please try again later.")
@@ -120,8 +130,10 @@ internal suspend fun getOrEnrollBetaSession(context: Context): String = withCont
         when (conn.responseCode) {
             200 -> token
             401 -> error("Your SWAY beta session is not authorized.")
+            403 -> error("This retailer garment is no longer approved for try-on.")
             429 -> error("Beta enrollment is full or busy. Try again later.")
             else -> error("Try-on beta is not open yet.")
         }
     } finally { conn.disconnect() }
 }
+

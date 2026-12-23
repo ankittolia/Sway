@@ -36,3 +36,30 @@ The Worker adds `try_on_id` only to offers that exactly match the allowlist, and
 
 ## Validation
 Use mock approved and unapproved offers to verify that only the approved one has a CTA; verify auth, consent, expiry, wrong host, photo removal, repeat cache, and no silent fallback. Until an actual authorized garment is configured, the CTA will not appear on real catalog results. Test real inference latency/identity fidelity and provider data handling before enabling a wider beta.
+
+
+---
+
+## Code-free native retailer try-on pilot
+
+The original developer-only browser and native tools remain available with their private developer access code. The code-free native Discover pilot described here is separate: browse live listings without a code and open a sample Mirror from Swipe, Grid or session saves when an exact variant is explicitly authorized. No tester Hugging Face account or developer code is needed. Neither ordinary retailer browsing nor Shopify access implies authorization for AI use.
+
+## Pilot controls (disabled by default)
+
+Before any activation, obtain documented merchant/platform permission for transfer of the exact product image to the configured Hugging Face model and rendering. Review grant hardware, duration, billing, privacy and provider retention terms. Complete isolated database tests and dedicated beta setup in [BETA_ACCESS.md](BETA_ACCESS.md). Only licensed or synthetic non-sensitive sample person photos are in scope.
+
+- The code-free retailer pilot requires the configured dedicated provider, existing guest enrollment and catalog bindings, existing dedicated catalog try-on flag, and **SWAY_GUEST_CATALOG_TRY_ON_ENABLED=true**. Do not enable on the shared public HF demo. No deployment config enables the new flag.
+- Configure SWAY_APPROVED_GARMENTS only for permission-approved product, variant, seller and image combinations. Example with fictitious values:
+  
+  ```json
+  [{"id":"approved-jacket-v1","product_id":"EXACT_PRODUCT_ID","variant_id":"EXACT_VARIANT_ID","seller_domain":"merchant.example","image_url":"https://cdn.shopify.com/s/files/1/2/approved.jpg?v=1","category":"tops","photo_type":"flat-lay","permission_ref":"INTERNAL_REFERENCE","expires_at":"2027-01-01T00:00:00Z"}]
+  ```
+  
+  Max 50 unique stable IDs; only HTTPS cdn.shopify.com /s/files/ JPEG under 2 MB, no redirects, future permission expiry; category tops, bottoms, one-pieces; photo type flat-lay or model. Never publish actual permission documents or secrets. Rotate the ID if the approved image/variant changes. Remove or expire the entry to revoke new renders.
+- Guest Discover exposes only opaque IDs for exact matches when all required flags are configured; otherwise all listings remain display-only. The new /v1/beta/catalog-try-on route requires the same flags, an enrolled beta credential, consent and a catalog ID, never a caller-supplied garment or URL. The server rechecks the allowlist and reserves quota before fetching any retailer JPEG or invoking the dedicated GPU. The ID itself is not authorization. Database pause and quota apply even if the app still shows a previously fetched CTA.
+- Disable SWAY_GUEST_CATALOG_TRY_ON_ENABLED to close the new route and hide IDs on fresh guest searches. Disable SWAY_BETA_CATALOG_TRY_ON_ENABLED to stop **all dedicated catalog renders** including the existing legacy invite route. Pause guest reservations in Supabase to stop new guest renders. Flags do not cancel in-flight work or hardware billing.
+- Each selected look opens a native sample Mirror with an explicit Generate action, an indeterminate progress indicator and original/result images. The sample and result clear when the sheet closes; no disk cache or repeated auto-generation. Consent is required again for a retry. Closing may not cancel upstream processing. Images are for appearance only, not measured fit. Personal photo support and cross-look reusable photo/preview sessions are not in scope yet.
+
+## Validation
+
+Mock tests cover exposure default-off, provider and flag isolation, exact variant and expiry, missing consent and auth, malformed submissions, quota rejection before retailer fetch, and one dedicated render per accepted reservation. Test Android Debug and iOS Debug on-device (native compilers unavailable in this environment), with a mock authorized fixture first, then a licensed live garment after approval; check release builds hide the CTA, both browse modes, saves, dismiss, refusal, and busy/quota errors. Keep browsing working for unapproved products. No actual permission, hardware grant, database migration or deployment is implied by this change.
