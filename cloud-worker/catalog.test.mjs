@@ -319,3 +319,36 @@ test('guest catalog metadata is opt-in, dedicated only, exact variant and curren
     assert.ok(!JSON.stringify(body).includes('test-permission'));
   }
 });
+
+// The provider can return accessories even for a clothing query; both catalog routes
+// use the same normalization and keep the provider's opaque next-page cursor.
+test('clothing MVP filters accessories and unknown products, retaining cursor and clothing',async()=>{
+  const payload=structuredClone(sample);
+  const base=payload.result.structuredContent.products[0];
+  const titles=['H&M Belt Black NWT XS','Zara Sunglasses','Hat','Leather Shoes','Shirt Button Replacement','Mystery item','Jacket Belt','Cotton T-shirt','Wool Sweater','Linen Shorts','Denim Skirt','Summer Dress','Utility Jumpsuit','Fleece Hoodie','Blue Jeans'];
+  payload.result.structuredContent.products=titles.map((title,i)=>({...base,id:'p'+(i+10),title,variants:[{...base.variants[0],id:'v'+i}]}));
+  const w=createWorker(async(url,init)=>{
+    if(url.includes('/auth/'))return Response.json({access_token:'provider-token',expires_in:3600});
+    assert.equal(JSON.parse(init.body).params.arguments.catalog.query,'clothing');
+    return Response.json(payload);
+  });
+  const response=await w.fetch(guestReq(),guestEnv);
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.deepEqual(result.products.map(p=>p.title),titles.slice(7));
+  assert.equal(result.partial,true);
+  assert.equal(result.next_cursor,'opaque+/=');
+  assert.equal(result.try_on_allowed,false);
+});
+test('unsupported accessory category is rejected before provider or GPU use',async()=>{
+  const w=createWorker(noCalls);
+  for(const category of ['hats','shoes','sunglasses','belts','bags'])assert.equal((await w.fetch(req('category='+category),config)).status,400);
+});
+test('an accessory variant cannot inherit an apparel product placement',async()=>{
+  const payload=structuredClone(sample);
+  const product=payload.result.structuredContent.products[0];
+  product.variants[0].title='Replacement belt';
+  const w=createWorker(async url=>url.includes('/auth/')?Response.json({access_token:'token',expires_in:3600}):Response.json(payload));
+  const result=await (await w.fetch(req(),config)).json();
+  assert.deepEqual(result.products,[]);assert.equal(result.next_cursor,'opaque+/=');
+});

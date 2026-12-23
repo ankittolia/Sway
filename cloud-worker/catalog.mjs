@@ -19,7 +19,14 @@ class CatalogError extends Error{constructor(status,message,reason='REJECTED'){s
 const fail=(status,message,reason)=>{throw new CatalogError(status,message,reason);};
 // Only fixed diagnostic labels; never propagate an exception message, request, token or provider body.
 const failureReason=e=>e instanceof CatalogError?e.reason:e instanceof SyntaxError?'INVALID_JSON':e?.name==='TimeoutError'||e?.name==='AbortError'?'TIMEOUT':e instanceof TypeError?'TRANSPORT_OR_RUNTIME':'UNEXPECTED';
-const categories={all:'clothing and fashion accessories',jackets:'jackets',shirts:'shirts','t-shirts':'t-shirts',pants:'pants',hats:'hats',sunglasses:'sunglasses',shoes:'shoes',dresses:'dresses'};
+const categories={all:'clothing',jackets:'jackets',shirts:'shirts','t-shirts':'t-shirts',hoodies:'hoodies',sweaters:'sweaters',pants:'pants',shorts:'shorts',skirts:'skirts',dresses:'dresses',jumpsuits:'jumpsuits'};
+// Shopify search is relevance-based, not a guaranteed apparel taxonomy.
+// Fail closed on ambiguous titles; preserve pagination rather than fan out for more results.
+// Deliberately conservative: a garment described alongside an accessory may be skipped.
+const apparelTitle=/\b(?:jackets?|coats?|blazers?|parkas?|anoraks?|vests?|waistcoats?|shirts?|t[- ]?shirts?|tees?|blouses?|polos?|tops?|tunics?|hoodies?|sweaters?|sweatshirts?|cardigans?|pullovers?|knitwear|pants|trousers|jeans|chinos|joggers|leggings|shorts|skirts?|dress(?:es)?|jumpsuits?|rompers?|overalls|dungarees)\b/i;
+const accessoryTitle=/\b(?:belts?|sunglasses|eyeglasses|glasses|eyewear|hats?|caps?|beanies?|shoes?|sneakers?|boots?|sandals?|heels?|slippers?|loafers?|bags?|handbags?|purses?|wallets?|backpacks?|scarves|scarfs?|watches|watch|jewelry|jewellery|necklaces?|earrings?|bracelets?|rings?|ties?|bowties?|gloves?|socks?|keychains?|shoeclips?|brooches?|pins?|patches?|buckles?|replacement|sewing)\b/i;
+export const isClothingTitle=title=>typeof title==='string'&&apparelTitle.test(title)&&!accessoryTitle.test(title);
+
 function parse(url){
   const p=url.searchParams;
   const allowed=new Set(['q','category','shop','color','size','max_price_cents','cursor','limit']);
@@ -85,11 +92,11 @@ function normalize(result,env){
   if(result?.ucp?.status!=='success'||!Array.isArray(result.products)||result.messages?.some?.(m=>['unrecoverable','error'].includes(m?.type)))fail(502,'Invalid catalog result','INVALID_RESULT');
   const products=[];
   for(const p of result.products.slice(0,20)){
-    if(!str(p?.id)||!str(p?.title)||!Array.isArray(p.variants))continue;
+    if(!str(p?.id)||!str(p?.title)||!isClothingTitle(p.title)||!Array.isArray(p.variants))continue;
     const offers=[];
     for(const v of p.variants.slice(0,50)){
       const url=safeUrl(v?.url), price=money(v?.price);
-      if(!url||!price||!str(v.id)||!str(v.seller?.name)||!str(v.seller?.domain))continue;
+      if(!url||!price||!str(v.id)||!str(v.seller?.name)||!str(v.seller?.domain)||accessoryTitle.test(v.title??''))continue;
       offers.push({id:v.id,title:str(v.title)||p.title,seller:{name:v.seller.name,domain:v.seller.domain},url,price,list_price:money(v.list_price),available:typeof v.availability?.available==='boolean'?v.availability.available:null,options:Array.isArray(v.options)?v.options.slice(0,20).filter(o=>str(o?.name,80)&&str(o?.label,120)).map(o=>({name:o.name,label:o.label})):[],image_url:image(v.media),rating:rating(v.rating)??rating(p.rating)});
     }
     if(offers.length){

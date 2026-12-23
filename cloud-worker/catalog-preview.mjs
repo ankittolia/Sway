@@ -30,7 +30,7 @@ const page = (nonce) => `<!doctype html>
 </main><script nonce="${nonce}">
 'use strict';
 const $=id=>document.getElementById(id);
-const categories=['all','jackets','shirts','t-shirts','pants','hats','sunglasses','shoes','dresses'];
+const categories=['all','jackets','shirts','t-shirts','hoodies','sweaters','pants','shorts','skirts','dresses','jumpsuits'];
 let personFile=null,personUrl=null,selected=null,mirrorJob=null,mirrorEpoch=0,results=new Map();
 function mirrorStatus(message){$('mirrorStatus').textContent=message;}
 function cancelMirror(){mirrorEpoch++;mirrorJob?.abort();mirrorJob=null;}

@@ -5,7 +5,7 @@ import UIKit
 import ImageIO
 
 private let retailOrigin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
-private let retailCategories = ["all","jackets","shirts","t-shirts","pants","hats","sunglasses","shoes","dresses"]
+private let retailCategories = ["all","jackets","shirts","t-shirts","hoodies","sweaters","pants","shorts","skirts","dresses","jumpsuits"]
 private struct RetailFailure: LocalizedError {
     let message:String
     var errorDescription:String? { message }
