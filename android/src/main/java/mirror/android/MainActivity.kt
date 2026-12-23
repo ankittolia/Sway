@@ -45,7 +45,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import mirror.Session
 import mirror.Vote
 import mirror.Product
@@ -97,7 +96,7 @@ class MainActivity : ComponentActivity() {
     val history = remember(queueRevision) { queue.history }
 
     var consent by remember { mutableStateOf(false) }
-    var devToken by remember { mutableStateOf("") }
+    var betaToken by remember { mutableStateOf<String?>(null) }
     var tryCategory by remember { mutableStateOf("tops") }
     var photoType by remember { mutableStateOf("flat-lay") }
     var comparison by remember { mutableStateOf("After") }
@@ -107,9 +106,9 @@ class MainActivity : ComponentActivity() {
             while (true) {
                 val job = queue.startNext() ?: break
                 queueRevision++
-                val token = devToken
                 var image: ImageBitmap? = null
                 try {
+                    val token = betaToken ?: getOrEnrollBetaSession(context).also { betaToken = it }
                     image = generateTryOn(job.person, job.garment, token, job.category, job.photoType)
                 } catch (e: CancellationException) {
                     throw e
@@ -288,13 +287,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Text("3 · Try on",fontWeight=FontWeight.Bold)
-                            Text("Private beta · use only non-sensitive sample images. Photos go to the configured Hugging Face service.")
-                            OutlinedTextField(devToken,{if(devToken!=it){clearResults();generationError=null;consent=false;devToken=it}},label={Text("Beta access code")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+                            Text("Sample-only beta · use only non-sensitive sample images. Photos go to the configured Hugging Face service.")
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Checkbox(checked=consent,onCheckedChange={consent=it})
                                 Text("These are non-sensitive sample photos I have permission to use. I agree to send them to the configured cloud AI provider for this preview.")
                             }
-                            Button(enabled=preview!=null&&garmentPreview!=null&&consent&&devToken.length in 32..256&&devToken.none{it.isWhitespace()},onClick={
+                            Button(enabled=preview!=null&&garmentPreview!=null&&consent,onClick={
                                 val person=preview ?: return@Button
                                 val garment=garmentPreview ?: return@Button
                                 val job=queue.newRequest(person,garment,tryCategory,photoType)
@@ -345,7 +343,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            TextButton(onClick={clearResults();photo=null;preview=null;garmentUri=null;garmentPreview=null;consent=false;generationError=null;devToken=""}){Text("Clear images, results and token")}
+                            TextButton(onClick={clearResults();photo=null;preview=null;garmentUri=null;garmentPreview=null;consent=false;generationError=null}){Text("Clear images and results")}
                             if(activeJob!=null) Text("Clearing discards local results and cancels waiting looks. An already sent request may still finish and count toward your allowance.",fontSize=12.sp)
                         }else Text("AI generation is available only in the development build.")
                         listOf("Live AR","360° precision fitting").forEach { mode ->
