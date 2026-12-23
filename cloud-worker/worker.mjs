@@ -96,9 +96,16 @@ async function reserveInvite(token,env,fetcher){
   if(result==='limit')throw new GatewayError(429,'Try-on allowance reached. Please try again later.');
   if(result!=='ok')throw new GatewayError(503,'Beta access temporarily unavailable');
 }
+function guestEnrollmentConfigured(env){
+  return env.SWAY_GUEST_ENROLL_ENABLED==='true'&&env.SWAY_PROVIDER==='hf-dedicated'&&configured(env)
+    &&typeof env.CATALOG_CLIENT_LIMIT?.limit==='function'&&typeof env.CATALOG_EDGE_LIMIT?.limit==='function';
+}
+function guestCatalogTryOnConfigured(env){
+  return guestEnrollmentConfigured(env)&&guestCatalogConfigured(env)&&env.SWAY_GUEST_CATALOG_TRY_ON_ENABLED==='true'
+    &&env.SWAY_BETA_CATALOG_TRY_ON_ENABLED==='true';
+}
 async function enrollGuest(request,env,fetcher){
-  if(env.SWAY_GUEST_ENROLL_ENABLED!=='true'||env.SWAY_PROVIDER!=='hf-dedicated'||!configured(env)
-    ||typeof env.CATALOG_CLIENT_LIMIT?.limit!=='function'||typeof env.CATALOG_EDGE_LIMIT?.limit!=='function')
+  if(!guestEnrollmentConfigured(env))
       return json(503,{error:'Try-on beta is not open yet.'});
   const auth=request.headers.get('Authorization')||'';
   if(auth.length!==71||!/^Bearer [a-f0-9]{64}$/.test(auth))return json(401,{error:'Invalid SWAY session'});
@@ -125,7 +132,7 @@ async function dedicatedPreview(person,garment,category,photoType,env,fetcher){
   if(!image.ok){await image.body?.cancel();throw new GatewayError(image.status===429?429:502,'Cloud GPU unavailable. Please try again later.');}
   return imageResponse(image);
 }
-export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher);return {async fetch(request,env){
+export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher,guestCatalogTryOnConfigured);return {async fetch(request,env){
   const path=new URL(request.url).pathname;
   if(request.method==='GET'&&path==='/dev/discover')return catalogPreview();
   // Public, static capability metadata only. UCP requires public max-age >= 60.
@@ -136,7 +143,9 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
   if(request.method==='GET'&&(path==='/v1/catalog/search'||path==='/v1/discover'))return catalog(request,env,json,matches);
   if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),guest_catalog:guestCatalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
   if(path==='/v1/beta/session'&&request.method==='POST')return enrollGuest(request,env,fetcher);
-  if(path!=='/v1/try-on'||request.method!=='POST')return json(404,{error:'Not found'});
+  const guestCatalogRender=path==='/v1/beta/catalog-try-on';
+  if((path!=='/v1/try-on'&&!guestCatalogRender)||request.method!=='POST')return json(404,{error:'Not found'});
+  if(guestCatalogRender&&!guestCatalogTryOnConfigured(env))return json(503,{error:'Retailer try-on beta is not open yet.'});
   if(!configured(env))return json(503,{error:'Sample-only try-on is not configured'});
   const auth=request.headers.get('authorization')||'';
   const useInvite=env.SWAY_PROVIDER==='hf-dedicated';
@@ -152,6 +161,7 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
     const form=await new Response(new Blob(parts),{headers:{'content-type':request.headers.get('content-type')}}).formData();
     const person=form.get('person');let garment=form.get('garment'),category=form.get('category'),type=form.get('photo_type');
     const catalogId=form.get('catalog_item');
+    if(guestCatalogRender&&catalogId===null)return json(400,{error:'Approved garment required'});
     if(form.get('sample_consent')!=='true')return json(400,{error:'Sample-image consent required'});
     if(catalogId!==null){
       if(typeof catalogId!=='string'||form.has('garment')||form.has('category')||form.has('photo_type')||form.getAll('catalog_item').length!==1)return json(400,{error:'Invalid catalog try-on request'});
@@ -169,6 +179,7 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
   }catch(e){return json(e instanceof GatewayError?e.status:502,{error:e instanceof GatewayError?e.message:'Try-on unavailable. Please try later.'});}
 }};}
 export default createWorker();
+
 
 
 

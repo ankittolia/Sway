@@ -2,6 +2,13 @@
 package mirror.android
 
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.*
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -48,7 +55,7 @@ import java.util.Currency
 private const val guestOrigin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
 private val guestCategories = listOf("all","jackets","shirts","t-shirts","pants","hats","sunglasses","shoes","dresses")
 
-private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val cents:Long,val currency:String,val rating:Double?,val reviews:Int)
+private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val cents:Long,val currency:String,val rating:Double?,val reviews:Int,val tryId:String?)
 private data class GuestPage(val looks:List<GuestLook>, val cursor:String?)
 private fun guestSafeHttps(value:String):URL? = runCatching { URL(value).takeIf { it.protocol=="https" && it.userInfo==null && it.port==-1 && it.host.isNotBlank() && value.length<=4096 } }.getOrNull()
 private fun guestQuery(params:Map<String,String>)=params.filterValues { it.isNotBlank() }.entries.joinToString("&"){(k,v)->URLEncoder.encode(k,"UTF-8")+"="+URLEncoder.encode(v,"UTF-8")}
@@ -90,7 +97,9 @@ private suspend fun loadGuestPage(params:Map<String,String>):GuestPage=withConte
             val label=NumberFormat.getCurrencyInstance().apply{this.currency=Currency.getInstance(currency)}.format(amount/100.0)
             val opts=o.optJSONArray("options");val options=(0 until (opts?.length()?:0)).map{n->opts!!.getJSONObject(n).let{it.getString("name")+": "+it.getString("label")}}.joinToString(" · ")
             val image=o.optString("image_url").takeUnless{it.isBlank()||it=="null"}?:p.optString("image_url").takeUnless{it.isBlank()||it=="null"}
-            looks+=GuestLook(p.getString("id")+":"+seller.getString("domain"),p.getString("title"),seller.getString("name"),seller.getString("domain"),label,options,link,image,amount,currency,o.optJSONObject("rating")?.optDouble("value")?.takeIf{it in 1.0..5.0},o.optJSONObject("rating")?.optInt("count")?.coerceAtLeast(0)?:0)
+            val tryId=o.optString("try_on_id").takeIf{tryOnEnabled && root.optBoolean("try_on_allowed") && it.matches(Regex("[A-Za-z0-9_-]{1,80}"))}
+            val id=p.getString("id")+":"+seller.getString("domain")+(tryId?.let{":approved:"+it}?:"")
+            looks+=GuestLook(id,p.getString("title"),seller.getString("name"),seller.getString("domain"),label,options,link,image,amount,currency,o.optJSONObject("rating")?.optDouble("value")?.takeIf{it in 1.0..5.0},o.optJSONObject("rating")?.optInt("count")?.coerceAtLeast(0)?:0,tryId)
         }
     }
     GuestPage(looks.distinctBy{it.id},root.optString("next_cursor").takeUnless{it.isBlank()||it=="null"})
@@ -138,13 +147,14 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var paging by remember{mutableStateOf(false)};var attemptedCursor by remember{mutableStateOf<String?>(null)}
     val retailers=remember{mutableStateMapOf<String,String>()};val saved=remember{mutableStateMapOf<String,GuestLook>()}
     val tasteHistory=remember{mutableStateListOf<GuestTasteVote>()}
+    var selectedTry by remember{mutableStateOf<GuestLook?>(null)}
     val photos=remember{mutableStateMapOf<String,ImageBitmap>()};val unavailable=remember{mutableStateMapOf<String,Boolean>()}
     fun load(next:Boolean=false){
         if(busy || (next&&paging))return
         val dollars=budget.trim().toIntOrNull()
         if(!next&&budget.isNotBlank()&&(dollars==null||dollars !in 1..99999)){status="Enter a valid whole-dollar budget.";return}
         val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to listOf(brand,q.trim().take((120-brand.length-(if(brand.isBlank())0 else 1)).coerceAtLeast(0))).filter{it.isNotBlank()}.joinToString(" "),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
-        if(!next){page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null;scope.launch{gridState.scrollToItem(0)}}
+        if(!next){selectedTry=null;page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null;scope.launch{gridState.scrollToItem(0)}}
         else attemptedCursor=page?.cursor
         job?.cancel();val id=++generation;busy=!next;paging=next;status=""
         job=scope.launch{
@@ -170,7 +180,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     LaunchedEffect(Unit){
         load()
-        while(true){delay(300_000);job?.cancel();generation++;busy=false;paging=false;saved.clear();retailers.clear();page=null;index=0;photos.clear();unavailable.clear();showSaved=false;load()}
+        while(true){delay(300_000);job?.cancel();generation++;busy=false;paging=false;selectedTry=null;saved.clear();retailers.clear();page=null;index=0;photos.clear();unavailable.clear();showSaved=false;load()}
     }
     val current=page?.looks?.getOrNull(index)
     // Only prefetch the current and next two photos; no disk cache or credentials.
@@ -206,11 +216,12 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>40)tasteHistory.removeAt(0)
         index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
+    selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
     Column(Modifier.fillMaxSize().then(if(gridMode&&!showSaved)Modifier else Modifier.verticalScroll(rememberScrollState())),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=28.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "Saved this session · ${saved.size}")}}
         if(showSaved){
             if(saved.isEmpty())Text("Save a look to revisit it here.")
-            saved.values.forEach{item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
+            saved.values.forEach{item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));if(item.tryId!=null) TextButton(onClick={selectedTry=item}){Text("Try on")};TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
         }else{
             TextField(q,{q=it.take(120)},placeholder={Text("Search styles, colors or brands")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={load()}))
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){FilledTonalButton(onClick={load()},enabled=!busy){Text("Search")};OutlinedButton(enabled=!busy,onClick={filters=true}){Text("Filters")};Spacer(Modifier.weight(1f));TextButton(onClick={gridMode=!gridMode;if(!gridMode)index=gridState.firstVisibleItemIndex.coerceAtMost((page?.looks?.lastIndex?:0).coerceAtLeast(0)) else scope.launch{gridState.scrollToItem(index.coerceAtMost((page?.looks?.lastIndex?:0).coerceAtLeast(0)))}}){Text(if(gridMode)"Swipe" else "Grid")}}
@@ -246,7 +257,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(gridMode){
                 val looks=page?.looks.orEmpty()
                 LazyVerticalGrid(columns=GridCells.Fixed(2),state=gridState,modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved)saved.remove(item.id) else if(saved.size<100)saved[item.id]=item},onShop={runCatching{uri.openUri(item.link)}})}
+                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved)saved.remove(item.id) else if(saved.size<100)saved[item.id]=item},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
                     if(busy || paging) item(span={GridItemSpan(maxLineSpan)}){GuestLoadingBar(if(paging)"Finding more looks…" else "Finding your next looks…")}
                     if(busy&&looks.isEmpty())items(4){GuestLoadingCard(showDetails=true)}
                     if(!busy&&!paging) item(span={GridItemSpan(maxLineSpan)}){
@@ -277,6 +288,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                         Text(current.title,fontFamily=FontFamily.Serif,fontSize=25.sp);Text(current.seller+" · "+current.price)
                         if(current.rating!=null&&current.reviews>0)Text("★ ${current.rating} · ${current.reviews} reviews",style=MaterialTheme.typography.labelMedium)
                         if(current.options.isNotBlank())Text(current.options,fontSize=12.sp)
+                        if(current.tryId!=null) Button(onClick={selectedTry=current},modifier=Modifier.fillMaxWidth()){Text("Try on me")}
                         Button(onClick={runCatching{uri.openUri(current.link)}},modifier=Modifier.fillMaxWidth()){Text("Shop at retailer")}
                     }
                 }
@@ -313,7 +325,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
 }
 
-@Composable private fun GuestGridCard(item:GuestLook,saved:Boolean,slots:Semaphore,onSave:()->Unit,onShop:()->Unit){
+@Composable private fun GuestGridCard(item:GuestLook,saved:Boolean,slots:Semaphore,onSave:()->Unit,onShop:()->Unit,onTry:()->Unit){
     var photo by remember(item.image){mutableStateOf<ImageBitmap?>(null)}
     var complete by remember(item.image){mutableStateOf(false)}
     LaunchedEffect(item.image){
@@ -332,5 +344,66 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         Text(item.seller,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
         Text(item.title,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.clickable(onClick=onShop))
         Row(verticalAlignment=Alignment.CenterVertically){Text(item.price,modifier=Modifier.weight(1f));TextButton(onClick=onSave){Text(if(saved)"Saved" else "Save")}}
+        if(item.tryId!=null)OutlinedButton(onClick=onTry,modifier=Modifier.fillMaxWidth()){Text("Try on")}
+    }
+}
+
+
+@Composable private fun GuestCatalogMirror(item:GuestLook,onClose:()->Unit){
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var source by remember{mutableStateOf<Uri?>(null)}
+    var person by remember{mutableStateOf<ImageBitmap?>(null)}
+    var result by remember{mutableStateOf<ImageBitmap?>(null)}
+    var consent by remember{mutableStateOf(false)}
+    var busy by remember{mutableStateOf(false)}
+    var loading by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf<String?>(null)}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri->
+        if(uri!=null && uri!=source){person=null;result=null;consent=false;message=null;loading=true;source=uri}
+    }
+    LaunchedEffect(source){
+        val uri=source ?: return@LaunchedEffect
+        loading=true
+        try{
+            person=withContext(Dispatchers.IO){
+                check(Build.VERSION.SDK_INT>=28)
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,uri)){decoder,info,_->
+                    decoder.setTargetSampleSize(((maxOf(info.size.width,info.size.height)-1)/1200+1).coerceAtLeast(1))
+                    decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+                }.asImageBitmap()
+            }
+        }catch(e:CancellationException){throw e}catch(_:Exception){message="Could not load sample image."}
+        finally{loading=false}
+    }
+    ModalBottomSheet(onDismissRequest=onClose){
+        Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("Your mirror",fontFamily=FontFamily.Serif,fontSize=28.sp)
+            Text(item.title+" · "+item.seller,style=MaterialTheme.typography.titleMedium)
+            if(item.options.isNotBlank())Text(item.options,style=MaterialTheme.typography.bodySmall)
+            Text("Use a licensed or synthetic non-sensitive sample photo. The approved retailer image is resolved securely by SWAY.")
+            person?.let{Image(it,"Original sample",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)}
+            OutlinedButton(enabled=!busy&&!loading,onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text(if(person==null)"Choose sample photo" else "Replace sample photo")}
+            if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!busy)
+                Text("I have permission to use this sample and agree to send it to the cloud AI provider for an appearance preview.")
+            }
+            Button(enabled=person!=null&&consent&&!busy&&!loading&&result==null,onClick={
+                val original=person?:return@Button
+                val id=item.tryId?:return@Button
+                busy=true;consent=false;message=null
+                scope.launch{
+                    try{val token=getOrEnrollBetaSession(context);val rendered=generateCatalogTryOn(original,token,id);ensureActive();result=rendered}
+                    catch(e:CancellationException){throw e}catch(e:Exception){message=(e as? IllegalStateException)?.message?:"Preview unavailable. Try again later."}
+                    finally{busy=false}
+                }
+            },modifier=Modifier.fillMaxWidth()){Text("Create preview")}
+            if(busy)GuestLoadingBar("Creating your look…")
+            message?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            result?.let{Image(it,"AI appearance preview",Modifier.fillMaxWidth().height(340.dp),contentScale=ContentScale.Fit)}
+            Text("Appearance only, not measured fit. The provider may retain uploads. Closing clears local images; it may not cancel server work.",style=MaterialTheme.typography.bodySmall)
+            TextButton(onClick=onClose){Text("Back to looks")}
+        }
     }
 }

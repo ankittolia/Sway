@@ -304,3 +304,18 @@ test('dedicated catalog approval does not expose try-on identifiers to guests',a
   const dev=await (await make().fetch(req(),env)).json();assert.equal(dev.products[0].offers[0].try_on_id,'approved-jacket');
   const guest=await (await make().fetch(guestReq(),env)).json();assert.equal(guest.try_on_allowed,false);assert.equal(guest.products[0].offers[0].try_on_id,undefined);
 });
+
+
+test('guest catalog metadata is opt-in, dedicated only, exact variant and current permission',async()=>{
+  const fixture=structuredClone(sample);const p=fixture.result.structuredContent.products[0];
+  p.media[0].url='https://cdn.shopify.com/s/files/1/2/jacket.jpg?v=1';
+  const entry={id:'approved-jacket',product_id:p.id,variant_id:p.variants[0].id,seller_domain:p.variants[0].seller.domain,image_url:p.media[0].url,category:'tops',photo_type:'flat-lay',permission_ref:'test-permission',expires_at:'2099-01-01T00:00:00Z'};
+  const env={...guestEnv,SWAY_SAMPLE_ONLY:'true',SWAY_PROVIDER:'hf-dedicated',SWAY_BETA_ENABLED:'true',SWAY_BETA_CATALOG_TRY_ON_ENABLED:'true',SWAY_GUEST_ENROLL_ENABLED:'true',SWAY_GUEST_CATALOG_TRY_ON_ENABLED:'true',HF_TOKEN:'hf_test',HF_DEDICATED_URL:'https://sway-test.hf.space/render',HF_DEDICATED_KEY:'x'.repeat(64),SUPABASE_URL:'https://sway-test.supabase.co',SUPABASE_SERVER_KEY:'test',SWAY_APPROVED_GARMENTS:JSON.stringify([entry])};
+  for(const [overrides,expected] of [[{},true],[{SWAY_GUEST_CATALOG_TRY_ON_ENABLED:'false'},false],[{SWAY_GUEST_ENROLL_ENABLED:'false'},false],[{SWAY_PROVIDER:'huggingface'},false],[{HF_DEDICATED_KEY:''},false],[{SWAY_APPROVED_GARMENTS:JSON.stringify([{...entry,variant_id:'other'}])},false],[{SWAY_APPROVED_GARMENTS:JSON.stringify([{...entry,expires_at:'2000-01-01'}])},false]]){
+    const w=createWorker(async(url)=>url.includes('access_token')?Response.json({access_token:'test'}):Response.json(fixture));
+    const response=await w.fetch(guestReq(),{...env,...overrides});
+    assert.equal(response.status,200);const body=await response.json();
+    assert.equal(body.try_on_allowed,expected);assert.equal(body.products[0].offers[0].try_on_id,expected?'approved-jacket':undefined);
+    assert.ok(!JSON.stringify(body).includes('test-permission'));
+  }
+});

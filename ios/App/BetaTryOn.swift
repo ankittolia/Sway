@@ -56,12 +56,16 @@ private actor BetaAPI {
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200: return
         case 401: throw BetaFailure("Your SWAY beta session is not authorized.")
+        case 403: throw BetaFailure("This retailer garment is no longer approved for try-on.")
         case 429: throw BetaFailure("Beta allowance reached or busy. Try again later.")
         case 503: throw BetaFailure("Try-on beta is not open yet.")
         default: throw BetaFailure("Could not create a preview. Try again later.")
         }
     }
-    func render(person:Data,garment:Data,category:String,photoType:String) async throws -> Data {
+    func render(person:Data,garment:Data?,category:String,photoType:String,catalogId:String?=nil) async throws -> Data {
+        if let catalogId {
+            guard catalogId.range(of:"^[A-Za-z0-9_-]{1,80}$",options:.regularExpression) != nil else { throw BetaFailure("Invalid retailer garment.") }
+        } else if garment == nil { throw BetaFailure("Choose a garment.") }
         let value = try token()
         if enrolled != value {
             var r = request("beta/session",token:value); r.timeoutInterval = 15
@@ -72,15 +76,18 @@ private actor BetaAPI {
         let boundary = "sway-"+UUID().uuidString
         var body = Data()
         func append(_ text:String) { body.append(contentsOf:text.utf8) }
-        for (name,value) in [("sample_consent","true"),("category",category),("photo_type",photoType)] {
+        let fields = catalogId.map { [("sample_consent","true"),("catalog_item",$0)] } ?? [("sample_consent","true"),("category",category),("photo_type",photoType)]
+        for (name,value) in fields {
             append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n")
         }
-        for (name,data) in [("person",person),("garment",garment)] {
+        var images = [("person",person)]
+        if catalogId == nil, let garment { images.append(("garment",garment)) }
+        for (name,data) in images {
             append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"; filename=\"\(name).jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
             body.append(data); append("\r\n")
         }
         append("--\(boundary)--\r\n")
-        var r = request("try-on",token:value)
+        var r = request(catalogId == nil ? "try-on" : "beta/catalog-try-on",token:value)
         r.setValue("multipart/form-data; boundary="+boundary,forHTTPHeaderField:"Content-Type")
         r.httpBody = body
         let (stream,response) = try await session.bytes(for:r)
@@ -108,6 +115,9 @@ private func betaJPEG(_ data:Data) throws -> Data {
 }
 
 struct BetaTryOn: View {
+    var catalogId:String? = nil
+    var catalogTitle:String? = nil
+    init(catalogId:String?=nil,catalogTitle:String?=nil){self.catalogId=catalogId;self.catalogTitle=catalogTitle}
     @State private var personPick: PhotosPickerItem?
     @State private var garmentPick: PhotosPickerItem?
     @State private var person: Data?
@@ -123,25 +133,30 @@ struct BetaTryOn: View {
         VStack(alignment:.leading,spacing:12) {
             Text("AI photo try-on").font(.title2)
             Text("Sample-only beta. Use licensed or synthetic non-sensitive images.").font(.subheadline)
+            if let catalogTitle { Text(catalogTitle).font(.headline); Text("The approved retailer garment is resolved securely by SWAY.").font(.caption) }
             HStack {
                 PhotosPicker(selection:$personPick,matching:.images) { photoLabel("Person sample",data:person) }
-                PhotosPicker(selection:$garmentPick,matching:.images) { photoLabel("Garment sample",data:garment) }
+                if catalogId == nil { PhotosPicker(selection:$garmentPick,matching:.images) { photoLabel("Garment sample",data:garment) } }
             }.disabled(busy)
+            if catalogId == nil {
             Picker("Garment category",selection:$category) {
                 Text("Top").tag("tops"); Text("Pants").tag("bottoms"); Text("Dress").tag("one-pieces")
             }.pickerStyle(.segmented).disabled(busy)
             Picker("Garment photo",selection:$photoType) {
                 Text("Product photo").tag("flat-lay"); Text("On a model").tag("model")
             }.pickerStyle(.segmented).disabled(busy)
+            }
             Toggle("I have permission to use these non-sensitive sample images and send them to the cloud AI provider.",isOn:$consent).font(.footnote).disabled(busy)
             Button("Try on") { generate() }.buttonStyle(.borderedProminent)
-                .disabled(busy || person == nil || garment == nil || !consent || result != nil)
+                .disabled(busy || person == nil || (catalogId == nil && garment == nil) || !consent || result != nil)
             if busy { ProgressView("Creating your look…") }
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
             if let result {
                 Image(uiImage:result).resizable().scaledToFit().accessibilityLabel("AI appearance preview")
                 Text("Appearance preview, not measured fit.").font(.caption)
+                if let person, let original=UIImage(data:person) { Image(uiImage:original).resizable().scaledToFit().accessibilityLabel("Original sample photo") }
             }
+            Text("The cloud provider may retain uploads. Leaving clears local images but may not cancel server work.").font(.caption)
             Button("Clear images and result") {
                 personPick=nil; garmentPick=nil; person=nil; garment=nil; reset()
             }.disabled(busy)
@@ -166,12 +181,12 @@ struct BetaTryOn: View {
         }.frame(maxWidth:.infinity)
     }
     private func generate() {
-        guard let person, let garment, consent, !busy else { return }
+        guard let person, (catalogId != nil || garment != nil), consent, !busy else { return }
         busy=true; message=nil; consent=false
         job=Task { @MainActor in
             defer { if !Task.isCancelled { busy=false } }
             do {
-                let data=try await BetaAPI.shared.render(person:person,garment:garment,category:category,photoType:photoType)
+                let data=try await BetaAPI.shared.render(person:person,garment:garment,category:category,photoType:photoType,catalogId:catalogId)
                 try Task.checkCancellation()
                 guard let source = CGImageSourceCreateWithData(data as CFData,nil),
                       let props = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
@@ -184,3 +199,4 @@ struct BetaTryOn: View {
     }
 }
 #endif
+
