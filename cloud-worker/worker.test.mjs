@@ -187,3 +187,32 @@ test('dedicated catalog quota rejection never fetches garment or invokes GPU',as
     assert.equal(calls,1);
   }
 });
+
+const allowGuest = {limit:async()=>({success:true})};
+const guestEnv={...hfEnv,SWAY_GUEST_ENROLL_ENABLED:'true',CATALOG_CLIENT_LIMIT:allowGuest,CATALOG_EDGE_LIMIT:allowGuest};
+function enrollRequest(auth=invite,ip='203.0.113.1',body=undefined){
+  return new Request('https://sway.test/v1/beta/session',{method:'POST',headers:{authorization:'Bearer '+auth,...(ip?{'CF-Connecting-IP':ip}:{})},body});
+}
+test('guest enrollment fails closed before RPC for invalid config, auth, IP or body',async()=>{
+  const w=createWorker(noCalls);
+  for(const config of [hfEnv,{...guestEnv,SWAY_PROVIDER:'huggingface'},{...guestEnv,CATALOG_EDGE_LIMIT:null}])
+    assert.equal((await w.fetch(enrollRequest(),config)).status,503);
+  assert.equal((await w.fetch(enrollRequest('bad'),guestEnv)).status,401);
+  assert.equal((await w.fetch(enrollRequest(invite,''),guestEnv)).status,503);
+  assert.equal((await w.fetch(enrollRequest(invite,'203.0.113.1','no'),guestEnv)).status,400);
+  assert.equal((await w.fetch(enrollRequest(),{...guestEnv,CATALOG_CLIENT_LIMIT:{limit:async()=>({success:false})}})).status,429);
+});
+test('guest enrollment sends only a digest to private RPC, never calls GPU',async()=>{
+  for(const [result,status] of [['ok',200],['limit',429],['closed',503],['unauthorized',401],['unexpected',503]]){
+    let calls=0;
+    const w=createWorker(async(url,init)=>{
+      calls++;
+      assert.equal(String(url),'https://sway-test.supabase.co/rest/v1/rpc/sway_enroll_guest');
+      assert.equal(init.headers.apikey,'sb_secret_test');
+      assert.deepEqual(JSON.parse(init.body),{p_digest:Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite))).toString('hex')});
+      return Response.json(result);
+    });
+    const r=await w.fetch(enrollRequest(),guestEnv);
+    assert.equal(r.status,status);assert.equal(calls,1);assert.equal(r.headers.get('Cache-Control'),'no-store');
+  }
+});
