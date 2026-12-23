@@ -126,23 +126,35 @@ private suspend fun guestImageFor(value:String?,width:Int=1080):ImageBitmap?=wit
 }
 // Lightweight local relevance model, not a real-time sales or trends feed.
 private val styleTerms=listOf("jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","hoodie","sweater","shorts","skirt","jumpsuit","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red")
+private val affinityBrands=listOf("zara","h&m","banana republic","old navy","uniqlo","gap","adidas","nike","mango","levi's")
 private val guestWordSeparator=Regex("[^a-z0-9-]+")
 private fun GuestLook.tasteTags():Set<String>{
     val words=(title+" "+options).lowercase().split(guestWordSeparator).toSet()
-    return styleTerms.filter{it in words || (it+"s") in words}.toSet()+("seller:"+domain)
+    val brandText=(title+" "+seller).lowercase()
+    val brandTags=affinityBrands.filter{Regex("(?<![a-z0-9])"+Regex.escape(it)+"(?![a-z0-9])").containsMatchIn(brandText)}.map{"brand:"+it}
+    val priceTag=if(currency=="USD"&&cents>0)listOf("budget:"+when{cents<2500->"under25";cents<5000->"25to50";cents<10000->"50to100";cents<20000->"100to200";else->"200plus"})else emptyList()
+    return styleTerms.filter{it in words || (it+"s") in words}.toSet()+("seller:"+domain)+brandTags+priceTag
 }
+private fun persistableTasteTag(tag:String)=tag in styleTerms || affinityBrands.any{tag=="brand:"+it} || tag in listOf("budget:under25","budget:25to50","budget:50to100","budget:100to200","budget:200plus")
 private data class GuestTasteVote(val id:String,val tags:Set<String>,val keep:Boolean)
 private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budgetCents:Int,history:List<GuestTasteVote>):List<GuestLook>{
     val weights=mutableMapOf<String,Int>()
-    history.takeLast(40).forEach{vote->vote.tags.forEach{tag->weights[tag]=(weights[tag]?:0)+(if(vote.keep)2 else -1)}}
+    history.takeLast(200).forEach{vote->vote.tags.forEach{tag->weights[tag]=(weights[tag]?:0)+(if(vote.keep)2 else -1)}}
     val category=preferredCategory.lowercase().trimEnd('s')
-    return looks.map{look->
+    val ranked=looks.map{look->
         val tags=look.tasteTags()
         val match=category!="all" && tags.any{it==category || (category=="pant"&&it in listOf("pants","trousers","jeans"))}
         val taste=tags.sumOf{(weights[it]?:0).coerceIn(-4,6)}*0.18
         val reviews=if(look.rating!=null&&look.reviews>0) (look.rating/5.0)*kotlin.math.ln(1.0+look.reviews.coerceAtMost(1000))/kotlin.math.ln(1001.0) else 0.0
         look to (taste+reviews+(if(match)0.8 else 0.0)+(if(look.currency=="USD"&&look.cents<=budgetCents)0.35 else 0.0))
     }.sortedByDescending{it.second}.map{it.first}
+    if(history.size<5 || ranked.size<5)return ranked
+    val remaining=ranked.toMutableList();val result=mutableListOf<GuestLook>()
+    while(remaining.isNotEmpty()){
+        val pick=if(result.size%5==4)remaining.indexOfFirst{candidate->candidate.tasteTags().none{(weights[it]?:0)>0}}.takeIf{it>=0}?:0 else 0
+        result.add(remaining.removeAt(pick))
+    }
+    return result
 }
 @Composable internal fun GuestDiscover(onSamples:()->Unit,preferredCategory:String="All",preferredBudgetCents:Int=15000){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
@@ -162,17 +174,17 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     val context=LocalContext.current
     val tastePrefs=remember(context){context.getSharedPreferences("discover_style_v1",0)}
     val tasteHistory=remember{mutableStateListOf<GuestTasteVote>().apply{
-        tastePrefs.getString("votes","").orEmpty().lineSequence().take(40).forEach{line->
+        tastePrefs.getString("votes","").orEmpty().lineSequence().take(200).forEach{line->
             val parts=line.split("|",limit=2)
             if(parts.size==2 && parts[0] in listOf("1","0")){
-                val tags=parts[1].split(",").filter{it in styleTerms}.toSet()
+                val tags=parts[1].split(",").filter{persistableTasteTag(it)}.toSet()
                 if(tags.isNotEmpty())add(GuestTasteVote("",tags,parts[0]=="1"))
             }
         }
     }}
     fun persistTaste(){
-        val rows=tasteHistory.takeLast(40).mapNotNull{vote->
-            val tags=vote.tags.filter{it in styleTerms}.sorted()
+        val rows=tasteHistory.takeLast(200).mapNotNull{vote->
+            val tags=vote.tags.filter{persistableTasteTag(it)}.sorted()
             if(tags.isEmpty())null else (if(vote.keep)"1" else "0")+"|"+tags.joinToString(",")
         }
         tastePrefs.edit().putString("votes",rows.joinToString("\n")).apply()
@@ -257,7 +269,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h);persistTaste()
     }
     fun vote(keep:Boolean){val item=current?:return;if(keep)saved[item.id]=item
-        tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>40)tasteHistory.removeAt(0);persistTaste()
+        tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()
         index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
@@ -300,8 +312,8 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                         Text("Retailer",style=MaterialTheme.typography.titleMedium)
                         FilterChip(selected=draft.shop.isEmpty(),onClick={draft=draft.copy(shop="")},label={Text("All retailers")})
                         retailers.entries.sortedBy{it.value}.forEach{(domain,name)->FilterChip(selected=draft.shop==domain,onClick={draft=draft.copy(shop=domain)},label={Text(name,maxLines=2)})}
-                        OutlinedTextField(draft.size,{draft=draft.copy(size=it.take(40))},label={Text("Size")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                        OutlinedTextField(draft.color,{draft=draft.copy(color=it.take(40))},label={Text("Color")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                        OutlinedTextField(draft.size,{draft=draft.copy(size=it.take(200))},label={Text("Size")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                        OutlinedTextField(draft.color,{draft=draft.copy(color=it.take(200))},label={Text("Color")},singleLine=true,modifier=Modifier.fillMaxWidth())
                         OutlinedTextField(draft.budget,{draft=draft.copy(budget=it.take(5))},label={Text("Maximum USD")},singleLine=true,isError=!validBudget,modifier=Modifier.fillMaxWidth())
                     }
                     Button(enabled=validBudget&&!busy,onClick={
@@ -315,7 +327,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(gridMode){
                 val looks=page?.looks.orEmpty()
                 LazyVerticalGrid(columns=GridCells.Fixed(2),state=gridState,modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()} else {saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>40)tasteHistory.removeAt(0);persistTaste()}},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
+                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()} else {saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()}},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
                     if(busy || paging) item(span={GridItemSpan(maxLineSpan)}){GuestLoadingBar(if(paging)"Finding more looks…" else "Finding your next looks…")}
                     if(busy&&looks.isEmpty())items(4){GuestLoadingCard(showDetails=true)}
                     if(!busy&&!paging) item(span={GridItemSpan(maxLineSpan)}){

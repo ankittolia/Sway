@@ -119,15 +119,30 @@ private func loadGuestPhoto(_ url:URL,width:Int=1080) async -> UIImage? {
     return guestThumbnail(data)
 }
 private let guestStyleTerms=["jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","hoodie","sweater","shorts","skirt","jumpsuit","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red"]
+private let affinityBrands=["zara","h&m","banana republic","old navy","uniqlo","gap","adidas","nike","mango","levi's"]
 private let guestWordSeparator=CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyz0123456789-").inverted
 private func guestTasteTags(_ look:GuestLook)->Set<String>{
     let words=Set((look.title+" "+look.options).lowercased().components(separatedBy:guestWordSeparator))
-    return Set(guestStyleTerms.filter{words.contains($0)||words.contains($0+"s")}).union(["seller:"+look.domain])
+    let brandText=(look.title+" "+look.seller).lowercased()
+    let brandTags=affinityBrands.filter{brand in
+        let pattern="(?<![a-z0-9])"+NSRegularExpression.escapedPattern(for:brand)+"(?![a-z0-9])"
+        return brandText.range(of:pattern,options:.regularExpression) != nil
+    }.map{"brand:"+$0}
+    var priceTags:[String]=[]
+    if look.currency=="USD" && look.cents>0{
+        let band:String
+        switch look.cents{case ..<2500:band="under25";case ..<5000:band="25to50";case ..<10000:band="50to100";case ..<20000:band="100to200";default:band="200plus"}
+        priceTags=["budget:"+band]
+    }
+    return Set(guestStyleTerms.filter{words.contains($0)||words.contains($0+"s")}).union(["seller:"+look.domain]).union(brandTags).union(priceTags)
+}
+private func persistableTasteTag(_ tag:String)->Bool{
+    guestStyleTerms.contains(tag) || affinityBrands.contains{"brand:"+$0==tag} || ["budget:under25","budget:25to50","budget:50to100","budget:100to200","budget:200plus"].contains(tag)
 }
 private struct GuestTasteVote { let id:String;let tags:Set<String>;let keep:Bool }
 private func rankGuestLooks(_ looks:[GuestLook],category:String,budget:Int,history:[GuestTasteVote])->[GuestLook]{
     var weights:[String:Int]=[:]
-    for vote in history.suffix(40){for tag in vote.tags{weights[tag,default:0]+=vote.keep ? 2 : -1}}
+    for vote in history.suffix(200){for tag in vote.tags{weights[tag,default:0]+=vote.keep ? 2 : -1}}
     let preference=category.lowercased().replacingOccurrences(of:"s$",with:"",options:.regularExpression)
     func score(_ look:GuestLook)->Double{
         let tags=guestTasteTags(look)
@@ -136,7 +151,14 @@ private func rankGuestLooks(_ looks:[GuestLook],category:String,budget:Int,histo
         let review=look.rating.map{value in value>=1 && value<=5 && look.reviews>0 ? (value/5.0)*log(1.0+Double(min(look.reviews,1000)))/log(1001.0):0.0} ?? 0
         return taste+review+(match ? 0.8:0)+(look.currency=="USD" && look.cents<=budget ? 0.35:0)
     }
-    return looks.enumerated().map{($0.offset,$0.element,score($0.element))}.sorted{$0.2==$1.2 ? $0.0<$1.0 : $0.2>$1.2}.map{$0.1}
+    var remaining=looks.enumerated().map{($0.offset,$0.element,score($0.element))}.sorted{$0.2==$1.2 ? $0.0<$1.0 : $0.2>$1.2}.map{$0.1}
+    guard history.count>=5,remaining.count>=5 else{return remaining}
+    var result:[GuestLook]=[]
+    while !remaining.isEmpty{
+        let pick=result.count%5==4 ? (remaining.firstIndex{candidate in !guestTasteTags(candidate).contains{weights[$0,default:0]>0}} ?? 0):0
+        result.append(remaining.remove(at:pick))
+    }
+    return result
 }
 struct GuestDiscover:View {
     let onSamples:()->Void
@@ -157,17 +179,17 @@ struct GuestDiscover:View {
     @State private var gridMode=false
     @State private var tasteHistory:[GuestTasteVote]=[]
     private func restoreTaste(){
-        tasteHistory=(UserDefaults.standard.stringArray(forKey:"discover_style_v1") ?? []).prefix(40).compactMap{row in
+        tasteHistory=(UserDefaults.standard.stringArray(forKey:"discover_style_v1") ?? []).prefix(200).compactMap{row in
             let parts=row.split(separator:"|",maxSplits:1)
             guard parts.count==2,parts[0]=="1" || parts[0]=="0" else{return nil}
-            let tags=Set(parts[1].split(separator:",").map(String.init).filter{guestStyleTerms.contains($0)})
+            let tags=Set(parts[1].split(separator:",").map(String.init).filter{persistableTasteTag($0)})
             guard !tags.isEmpty else{return nil}
             return GuestTasteVote(id:"",tags:tags,keep:parts[0]=="1")
         }
     }
     private func persistTaste(){
-        let rows:[String]=tasteHistory.suffix(40).compactMap{vote in
-            let tags=vote.tags.filter{guestStyleTerms.contains($0)}.sorted()
+        let rows:[String]=tasteHistory.suffix(200).compactMap{vote in
+            let tags=vote.tags.filter{persistableTasteTag($0)}.sorted()
             return tags.isEmpty ? nil : (vote.keep ? "1":"0")+"|"+tags.joined(separator:",")
         }
         UserDefaults.standard.set(rows,forKey:"discover_style_v1")
@@ -200,7 +222,7 @@ struct GuestDiscover:View {
             let dollars=Int(budget)
             if !budget.isEmpty && !(dollars.map{(1...99999).contains($0)} ?? false){status="Enter a valid whole-dollar budget.";return}
             let searchText=[brand,guestUTF16Prefix(query.trimmingCharacters(in:.whitespacesAndNewlines),limit:max(0,120-brand.utf16.count-(brand.isEmpty ? 0 : 1)))].filter{!$0.isEmpty}.joined(separator:" ")
-            params=["q":searchText,"category":category,"shop":shop,"size":String(size.prefix(40)),"color":String(color.prefix(40)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
+            params=["q":searchText,"category":category,"shop":shop,"size":String(size.prefix(200)),"color":String(color.prefix(200)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
             page=nil;index=0;photos=[:];unavailable=[];attemptedCursor=nil;gridAnchor=nil
         }
         work?.cancel();generation=UUID();let id=generation;busy = !next;paging=next;status=""
@@ -228,7 +250,7 @@ struct GuestDiscover:View {
     private func vote(_ keep:Bool){
         guard !busy,let look else{return}
         if keep{saved[look.id]=look}
-        tasteHistory.append(GuestTasteVote(id:look.id,tags:guestTasteTags(look),keep:keep));if tasteHistory.count>40{tasteHistory.removeFirst()};persistTaste()
+        tasteHistory.append(GuestTasteVote(id:look.id,tags:guestTasteTags(look),keep:keep));if tasteHistory.count>200{tasteHistory.removeFirst()};persistTaste()
         offset = .zero;index+=1
         if let page{self.page=GuestPage(looks:Array(page.looks.prefix(index+1))+rankGuestLooks(Array(page.looks.dropFirst(index+1)),category:preferredCategory,budget:preferredBudgetCents,history:tasteHistory),cursor:page.cursor)}
         UIImpactFeedbackGenerator(style:.soft).impactOccurred()
@@ -277,7 +299,7 @@ struct GuestDiscover:View {
                             ForEach(looks){item in
                                 GuestGridCard(item:item,saved:saved[item.id] != nil,onSave:{
                                     if saved[item.id] != nil{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
-                                    else{saved[item.id]=item;tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>40{tasteHistory.removeFirst()}};persistTaste()
+                                    else{saved[item.id]=item;tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>200{tasteHistory.removeFirst()}};persistTaste()
                                 },onTry:{selectedTry=item}).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
                                     guard nearTail.contains(item.id),let cursor=page?.cursor,cursor != attemptedCursor else{return}
                                     do{try await Task.sleep(for:.milliseconds(550))}catch{return}
@@ -440,7 +462,7 @@ struct GuestDiscover:View {
                 if !validBudget{Text("Enter a valid whole-dollar budget.").font(.caption).foregroundStyle(.red)}
                 Button{
                     let changed=draft != activeFilters
-                    category=draft.category;brand=draft.brand;shop=draft.shop;color=String(draft.color.prefix(40));size=String(draft.size.prefix(40));budget=draft.budget
+                    category=draft.category;brand=draft.brand;shop=draft.shop;color=String(draft.color.prefix(200));size=String(draft.size.prefix(200));budget=draft.budget
                     filters=false;if changed{search()}
                 }label:{Text("Show products").frame(maxWidth:.infinity,minHeight:35)}
                     .buttonStyle(.borderedProminent).disabled(!validBudget || busy)
