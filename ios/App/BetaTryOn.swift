@@ -124,6 +124,8 @@ struct BetaTryOn: View {
     @State private var person: Data?
     @State private var garment: Data?
     @State private var result: UIImage?
+    @State private var comparison = "After"
+    @State private var expanded = false
     @State private var category = "tops"
     @State private var photoType = "flat-lay"
     @State private var consent = false
@@ -153,9 +155,19 @@ struct BetaTryOn: View {
             if busy { ProgressView("Creating your look…") }
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
             if let result {
-                Image(uiImage:result).resizable().scaledToFit().accessibilityLabel("AI appearance preview")
+                Text("Your new look").font(.system(size:28,design:.serif))
+                Picker("Preview",selection:$comparison){Text("Before").tag("Before");Text("After").tag("After");Text("Compare").tag("Compare")}.pickerStyle(.segmented)
+                if comparison=="Compare",let person,let original=UIImage(data:person){
+                    HStack(alignment:.top,spacing:8){
+                        VStack{Image(uiImage:original).resizable().scaledToFit().accessibilityLabel("Before");Text("Before").font(.caption)}
+                        VStack{Image(uiImage:result).resizable().scaledToFit().accessibilityLabel("After");Text("After").font(.caption)}
+                    }
+                }else{
+                    Image(uiImage:comparison=="Before" ? (person.flatMap{UIImage(data:$0)} ?? result):result).resizable().scaledToFit().frame(maxHeight:expanded ? 650:380).clipShape(RoundedRectangle(cornerRadius:20)).accessibilityLabel(comparison)
+                    Button(expanded ? "Reduce preview":"Enlarge preview"){expanded.toggle()}
+                }
                 Text("Appearance preview, not measured fit.").font(.caption)
-                if let person, let original=UIImage(data:person) { Image(uiImage:original).resizable().scaledToFit().accessibilityLabel("Original sample photo") }
+                Button("Try another preview"){reset();comparison="After";expanded=false}
             }
             Text("The cloud provider may retain uploads. Your sample photo stays in this app session until removed. Leaving may not cancel server work.").font(.caption)
             Button("Clear images and result") {
@@ -198,7 +210,7 @@ struct BetaTryOn: View {
                       let width=props[kCGImagePropertyPixelWidth] as? Int, let height=props[kCGImagePropertyPixelHeight] as? Int,
                       (1...2048).contains(width), (1...2048).contains(height),
                       let image=UIImage(data:data) else { throw BetaFailure("Unexpected preview dimensions.") }
-                result=image
+                comparison="After";result=image
             } catch is CancellationError {} catch { if !Task.isCancelled { message=(error as? BetaFailure)?.errorDescription ?? "Cloud preview unavailable. Try again later." } }
         }
     }
