@@ -301,8 +301,8 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     detail?.let{item->GuestProductDetails(item,item.id in saved,imageSlots,onClose={detail=null},onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h)}else{saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0)};persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={detail=null;selectedTry=item})}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){Text(if(showSaved)"Your collection" else if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={if(collectionOnly)onExplore() else localSaved=!localSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
-        if(!showSaved)TextButton(onClick=onSamples){Text("Test virtual try-on with samples")}
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(showSaved)"Your collection" else if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=30.sp,modifier=Modifier.weight(1f));TextButton(onClick={if(collectionOnly)onExplore() else localSaved=!localSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
+        
         if(showSaved){
             var showOutfits by remember{mutableStateOf(false)}
             Text("${saved.size} pieces you love",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -412,7 +412,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 var dragging by remember(current.id){mutableStateOf(false)}
                 var exiting by remember(current.id){mutableStateOf(false)}
                 val slide by animateFloatAsState(x,if(exiting) androidx.compose.animation.core.tween(180) else spring(),label="guestSlide")
-                Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.weight(1f).fillMaxWidth().pointerInput(current.id,busy,exiting){
+                Surface(shape=RoundedCornerShape(28.dp),shadowElevation=3.dp,modifier=Modifier.weight(1f).fillMaxWidth().pointerInput(current.id,busy,exiting){
                             detectHorizontalDragGestures(
                                 onDragStart={if(!exiting){dragging=true;x=0f}},
                                 onDragCancel={dragging=false;x=0f},
@@ -428,7 +428,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                                 }
                             ){change,delta->if(!exiting){change.consume();x+=delta}}
                         }.graphicsLayer{translationX=if(dragging)x else slide;rotationZ=((if(dragging)x else slide)/size.width.coerceAtLeast(1f)*12f).coerceIn(-18f,18f)}){
-                    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){
                             val photo=current.image?.let{photos[it]}
                             Box(Modifier.fillMaxSize().clickable{detail=current},contentAlignment=Alignment.Center){
@@ -440,7 +440,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                             }
                             if((dragging||exiting)&&kotlin.math.abs(x)>24f){
                                 val keep=x>0
-                                Surface(color=if(keep)Color(0xFF176747) else Color(0xFF9D3149),shape=RoundedCornerShape(24.dp),modifier=Modifier.align(Alignment.TopCenter).padding(16.dp)){
+                                Surface(color=if(keep)Color(0xFFAD235D) else Color(0xFF53445C),shape=RoundedCornerShape(24.dp),modifier=Modifier.align(Alignment.TopCenter).padding(16.dp)){
                                     Text(if(keep)"♥  LIKE" else "✕  PASS",color=Color.White,fontSize=24.sp,modifier=Modifier.padding(horizontal=20.dp,vertical=10.dp))
                                 }
                             }

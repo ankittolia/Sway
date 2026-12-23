@@ -292,8 +292,8 @@ struct GuestDiscover:View {
         GeometryReader{viewport in
         ScrollView{
             VStack(alignment:.leading,spacing:12){
-                HStack{Text(showSaved ? "Your collection":(gridMode ? "Discover":"For you")).font(.system(size:24,design:.serif));Spacer();Button{if collectionOnly{onExplore()}else{localSaved.toggle()}}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
-                if !showSaved{Button("Test virtual try-on with samples",action:onSamples).buttonStyle(.bordered)}
+                HStack{Text(showSaved ? "Your collection":(gridMode ? "Discover":"For you")).font(.system(size:30,design:.serif));Spacer();Button{if collectionOnly{onExplore()}else{localSaved.toggle()}}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
+                
                 if showSaved{
                     Text("\(saved.count) pieces you love").font(.subheadline).foregroundStyle(.secondary)
                     Picker("Collection",selection:$showOutfits){Text("All favorites").tag(false);Text("Outfits").tag(true)}.pickerStyle(.segmented)
@@ -389,14 +389,14 @@ struct GuestDiscover:View {
                                     .contentShape(Rectangle())
                                     .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:look.image.map{photos[$0] != nil} ?? false)
                                     
-                            }.frame(height:max(150,min(viewport.size.width*1.25,viewport.size.height-260))).onTapGesture{detail=look}
+                            }.frame(height:max(150,min(viewport.size.width*1.25,viewport.size.height-220))).onTapGesture{detail=look}
                             Text(look.title).font(.system(size:22,design:.serif)).lineLimit(2);Text(look.seller+" · "+look.price).font(.subheadline).lineLimit(1)
                             if let rating=look.rating,look.reviews>0{Text("★ \(rating,specifier:"%.1f") · \(look.reviews) reviews").font(.caption).foregroundStyle(.secondary)}
                             HStack{
                                 if look.tryId != nil {Button("Try on me"){selectedTry=look}.buttonStyle(.borderedProminent)}
                                 Link(destination:look.link){Text("Shop").frame(maxWidth:.infinity,minHeight:28)}.buttonStyle(.bordered)
                             }
-                        }.padding(12).background(.secondary.opacity(0.1),in:RoundedRectangle(cornerRadius:24)).contentShape(Rectangle())
+                        }.padding(6).background(.background,in:RoundedRectangle(cornerRadius:28)).shadow(color:.black.opacity(0.10),radius:8,y:3).contentShape(Rectangle())
                             .simultaneousGesture(DragGesture(minimumDistance:20).onChanged{v in
                                         guard !busy && !exiting else{return}
                                         offset=abs(v.translation.width)>abs(v.translation.height)*1.25 ? CGSize(width:v.translation.width,height:0) : .zero
