@@ -13,20 +13,27 @@ private struct GuestFailure: LocalizedError {
     let message:String
     var errorDescription:String? { message }
 }
-private struct GuestLook: Identifiable {
+private struct GuestLook: Identifiable, Equatable {
     let id:String
     let title:String
     let seller:String
     let domain:String
-    let price:String
+    var price:String
     let options:String
     let link:URL
     let image:URL?
-    let cents:Int
-    let currency:String
+    var cents:Int
+    var currency:String
     let rating:Double?
     let reviews:Int
     let tryId:String?
+    var receivedAt=Date()
+    // Price expiry does not invalidate the product or its saved state.
+    func withoutExpiredPrice(at now:Date)->GuestLook{
+        guard !currency.isEmpty,now.timeIntervalSince(receivedAt)>=300 else{return self}
+        var updated=self;updated.price="Check price at retailer";updated.cents=0;updated.currency="";return updated
+    }
+    func metadataExpired(at now:Date)->Bool{now.timeIntervalSince(receivedAt)>=82_800}
 }
 private let guestSwipeFraction:CGFloat=0.65
 private struct GuestFilters:Equatable {
@@ -204,7 +211,7 @@ struct GuestDiscover:View {
     }
     private func vote(_ keep:Bool){
         guard !busy,let look else{return}
-        if keep && (saved.count<100 || saved[look.id] != nil){saved[look.id]=look}
+        if keep{saved[look.id]=look}
         tasteHistory.append(GuestTasteVote(id:look.id,tags:guestTasteTags(look),keep:keep));if tasteHistory.count>40{tasteHistory.removeFirst()}
         offset = .zero;index+=1
         if let page{self.page=GuestPage(looks:Array(page.looks.prefix(index+1))+rankGuestLooks(Array(page.looks.dropFirst(index+1)),category:preferredCategory,budget:preferredBudgetCents,history:tasteHistory),cursor:page.cursor)}
@@ -223,8 +230,10 @@ struct GuestDiscover:View {
                 HStack{Text(gridMode ? "Discover":"For you").font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("\(saved.count)",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
                 if showSaved{
                     if saved.isEmpty{Text("Save a look to revisit it here.")}
-                    ForEach(saved.values.sorted{$0.title<$1.title}){item in
-                        HStack{Text(item.title+" · "+item.seller);Spacer();if item.tryId != nil {Button("Try on"){selectedTry=item}};Link("Shop",destination:item.link);Button("Remove"){saved.removeValue(forKey:item.id)}}
+                    LazyVStack(alignment:.leading){
+                        ForEach(saved.values.sorted{$0.title<$1.title}){item in
+                            HStack{Text(item.title+" · "+item.seller);Spacer();if item.tryId != nil {Button("Try on"){selectedTry=item}};Link("Shop",destination:item.link);Button("Remove"){saved.removeValue(forKey:item.id)}}
+                        }
                     }
                 }else{
                     HStack(spacing:8){
@@ -251,7 +260,7 @@ struct GuestDiscover:View {
                             ForEach(looks){item in
                                 GuestGridCard(item:item,saved:saved[item.id] != nil,onSave:{
                                     if saved[item.id] != nil{saved.removeValue(forKey:item.id)}
-                                    else if saved.count<100{saved[item.id]=item}
+                                    else{saved[item.id]=item}
                                 },onTry:{selectedTry=item}).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
                                     guard nearTail.contains(item.id),let cursor=page?.cursor,cursor != attemptedCursor else{return}
                                     do{try await Task.sleep(for:.milliseconds(550))}catch{return}
@@ -335,8 +344,20 @@ struct GuestDiscover:View {
         .task{
             if page==nil && !busy{search()}
             while !Task.isCancelled{
-                do{try await Task.sleep(for:.seconds(300))}catch{return}
-                selectedTry=nil;generation=UUID();work?.cancel();busy=false;paging=false;saved=[:];retailers=[:];page=nil;index=0;photos=[:];unavailable=[];showSaved=false;search()
+                do{try await Task.sleep(for:.seconds(30))}catch{return}
+                let now=Date()
+                if let previous=page{
+                    let expiredBefore=previous.looks.prefix(index).filter{$0.metadataExpired(at:now)}.count
+                    let updated=previous.looks.filter{!$0.metadataExpired(at:now)}.map{$0.withoutExpiredPrice(at:now)}
+                    if updated != previous.looks{page=GuestPage(looks:updated,cursor:previous.cursor);index=min(max(0,index-expiredBefore),updated.count)}
+                }
+                let refreshed=saved.filter{!$0.value.metadataExpired(at:now)}.mapValues{$0.withoutExpiredPrice(at:now)}
+                if refreshed != saved{saved=refreshed}
+                if let item=selectedTry{
+                    if item.metadataExpired(at:now){selectedTry=nil}
+                    else{let updated=item.withoutExpiredPrice(at:now);if updated != item{selectedTry=updated}}
+                }
+                if page?.looks.isEmpty != false && saved.isEmpty{retailers=[:]}
             }
         }
         .task(id:photoURLs){
