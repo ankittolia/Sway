@@ -20,6 +20,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as lazyListItems
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -56,7 +58,11 @@ import java.util.Currency
 private const val guestOrigin = "https://late-lab-917csway-api-dev.ankit-tolia.workers.dev"
 private val guestCategories = listOf("all","jackets","shirts","t-shirts","hoodies","sweaters","pants","shorts","skirts","dresses","jumpsuits")
 
-private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val cents:Long,val currency:String,val rating:Double?,val reviews:Int,val tryId:String?)
+private data class GuestLook(val id:String,val title:String,val seller:String,val domain:String,val price:String,val options:String,val link:String,val image:String?,val cents:Long,val currency:String,val rating:Double?,val reviews:Int,val tryId:String?,val receivedAt:Long=System.currentTimeMillis()){
+    // Expire price separately from the look so paging and saves never reset every five minutes.
+    fun withoutExpiredPrice(now:Long)=if(currency.isNotEmpty()&&now-receivedAt>=300_000)copy(price="Check price at retailer",cents=0,currency="")else this
+    fun metadataExpired(now:Long)=now-receivedAt>=82_800_000 // 23h, below the provider's 24h limit
+}
 // Commit only a deliberate horizontal drag across most of the card.
 private const val guestSwipeFraction = 0.65f
 private data class GuestFilters(val category:String="all",val brand:String="",val shop:String="",val color:String="",val size:String="",val budget:String=""){
@@ -187,7 +193,21 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     LaunchedEffect(Unit){
         load()
-        while(true){delay(300_000);job?.cancel();generation++;busy=false;paging=false;selectedTry=null;saved.clear();retailers.clear();page=null;index=0;photos.clear();unavailable.clear();showSaved=false;load()}
+        while(true){
+            delay(30_000)
+            val now=System.currentTimeMillis()
+            page?.let{p->
+                val expiredBefore=p.looks.take(index).count{it.metadataExpired(now)}
+                val updated=p.looks.filterNot{it.metadataExpired(now)}.map{it.withoutExpiredPrice(now)}
+                if(updated!=p.looks){page=GuestPage(updated,p.cursor);index=(index-expiredBefore).coerceIn(0,updated.size)}
+            }
+            saved.values.toList().forEach{item->
+                if(item.metadataExpired(now))saved.remove(item.id)
+                else item.withoutExpiredPrice(now).let{if(it!=item)saved[item.id]=it}
+            }
+            selectedTry?.let{item->if(item.metadataExpired(now))selectedTry=null else item.withoutExpiredPrice(now).let{if(it!=item)selectedTry=it}}
+            if(page?.looks.isNullOrEmpty()&&saved.isEmpty())retailers.clear()
+        }
     }
     val current=page?.looks?.getOrNull(index)
     // Only prefetch the current and next two photos; no disk cache or credentials.
@@ -219,16 +239,18 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         index--;val item=page?.looks?.getOrNull(index)?:return
         saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h)
     }
-    fun vote(keep:Boolean){val item=current?:return;if(keep&&(saved.size<100||item.id in saved))saved[item.id]=item
+    fun vote(keep:Boolean){val item=current?:return;if(keep)saved[item.id]=item
         tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>40)tasteHistory.removeAt(0)
         index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
-    Column(Modifier.fillMaxSize().then(if(showSaved)Modifier.verticalScroll(rememberScrollState()) else Modifier),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ ${saved.size}")}}
         if(showSaved){
             if(saved.isEmpty())Text("Save a look to revisit it here.")
-            saved.values.forEach{item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));if(item.tryId!=null) TextButton(onClick={selectedTry=item}){Text("Try on")};TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()){
+                lazyListItems(saved.values.toList(),key={it.id}){item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));if(item.tryId!=null) TextButton(onClick={selectedTry=item}){Text("Try on")};TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
+            }
         }else{
             val activeFilters=GuestFilters(category,brand,shop,color,size,budget)
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -275,7 +297,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(gridMode){
                 val looks=page?.looks.orEmpty()
                 LazyVerticalGrid(columns=GridCells.Fixed(2),state=gridState,modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved)saved.remove(item.id) else if(saved.size<100)saved[item.id]=item},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
+                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved)saved.remove(item.id) else saved[item.id]=item},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
                     if(busy || paging) item(span={GridItemSpan(maxLineSpan)}){GuestLoadingBar(if(paging)"Finding more looks…" else "Finding your next looks…")}
                     if(busy&&looks.isEmpty())items(4){GuestLoadingCard(showDetails=true)}
                     if(!busy&&!paging) item(span={GridItemSpan(maxLineSpan)}){
