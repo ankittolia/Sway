@@ -161,8 +161,11 @@ private func savedOutfit(_ looks:[GuestLook],rotation:Int)->[GuestLook]{
 }
 private struct GuestTasteVote { let id:String;let tags:Set<String>;let keep:Bool }
 private func rankGuestLooks(_ looks:[GuestLook],category:String,budget:Int,history:[GuestTasteVote])->[GuestLook]{
-    var weights:[String:Int]=[:]
-    for vote in history.suffix(200){for tag in vote.tags{weights[tag,default:0]+=vote.keep ? 2 : -1}}
+    var weights:[String:Double]=[:]
+    for (age,vote) in history.suffix(200).reversed().enumerated(){
+        let recency=1.0/(1.0+Double(age)/25.0)
+        for tag in vote.tags{weights[tag,default:0]+=(vote.keep ? 2.0 : -1.5)*recency}
+    }
     let preference=category.lowercased().replacingOccurrences(of:"s$",with:"",options:.regularExpression)
     func score(_ look:GuestLook)->Double{
         let tags=guestTasteTags(look)
