@@ -29,9 +29,9 @@ struct SwayView: View {
     @State private var retailerFavorites:[String:GuestLook]=[:]
     private let destinations = ["Discover","Stylist","Mirror","Collection","You"]
     private let icons = ["rectangle.stack","sparkles","viewfinder","heart","person.crop.circle"]
-    private var bg: Color { light ? Color(red:0.973,green:0.961,blue:0.937) : Color(red:0.078,green:0.102,blue:0.094) }
-    private var panel: Color { light ? Color(red:0.933,green:0.910,blue:0.867) : Color(red:0.137,green:0.176,blue:0.161) }
-    private var accent: Color { light ? Color(red:0.161,green:0.294,blue:0.239) : Color(red:0.902,green:0.800,blue:0.624) }
+    private var bg: Color { light ? Color(red:1,green:0.973,blue:0.98) : Color(red:0.098,green:0.082,blue:0.122) }
+    private var panel: Color { light ? Color.white : Color(red:0.157,green:0.129,blue:0.184) }
+    private var accent: Color { light ? Color(red:0.678,green:0.137,blue:0.365) : Color(red:1,green:0.604,blue:0.769) }
     private func refresh() { snapshot = session.snapshot(); revision += 1 }
     private func syncControls() { category = session.category; budget = Double(session.budgetCents)/100 }
     private func vote(_ v: Vote, id: String) {
@@ -46,7 +46,7 @@ struct SwayView: View {
         let _ = revision
         VStack(spacing:10) {
             HStack {
-                Text("sway.").font(.system(size:34,weight:.bold))
+                Text("sway.").font(.system(size:32,weight:.heavy)).foregroundStyle(accent)
                 Spacer()
                 Button { light.toggle() } label: { Image(systemName:light ? "moon" : "sun.max").frame(minWidth:44,minHeight:44) }.buttonStyle(.plain).accessibilityLabel(light ? "Dark theme" : "Light theme")
                 Button { destination = "Collection" } label: { Label("\(retailerFavorites.count)",systemImage:"heart").frame(minHeight:44) }.buttonStyle(.plain).accessibilityLabel("Saved looks: \(retailerFavorites.count)")
