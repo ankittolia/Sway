@@ -412,10 +412,27 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 var dragging by remember(current.id){mutableStateOf(false)}
                 var exiting by remember(current.id){mutableStateOf(false)}
                 val slide by animateFloatAsState(x,if(exiting) androidx.compose.animation.core.tween(180) else spring(),label="guestSlide")
-                Surface(shape=RoundedCornerShape(28.dp),shadowElevation=3.dp,modifier=Modifier.weight(1f).fillMaxWidth().pointerInput(current.id,busy,exiting){
+                Box(Modifier.weight(1f).fillMaxWidth()){
+                    val next=page?.looks?.getOrNull(index+1)
+                    if(next!=null){
+                        Surface(shape=RoundedCornerShape(28.dp),modifier=Modifier.matchParentSize().graphicsLayer{
+                            val progress=(kotlin.math.abs(if(dragging)x else slide)/size.width.coerceAtLeast(1f)).coerceIn(0f,1f)
+                            scaleX=0.94f+0.06f*progress;scaleY=scaleX;translationY=12.dp.toPx()*(1f-progress)
+                        }){
+                            Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){
+                                    val bitmap=next.image?.let{photos[it]}
+                                    if(bitmap!=null)Image(bitmap,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                                }
+                                Text(next.title,fontFamily=FontFamily.Serif,fontSize=22.sp,maxLines=2)
+                                Text(next.seller+" · "+next.price,style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                Surface(shape=RoundedCornerShape(28.dp),shadowElevation=3.dp,modifier=Modifier.fillMaxSize().pointerInput(current.id,busy){
                             detectHorizontalDragGestures(
                                 onDragStart={if(!exiting){dragging=true;x=0f}},
-                                onDragCancel={dragging=false;x=0f},
+                                onDragCancel={if(!exiting){dragging=false;x=0f}},
                                 onDragEnd={
                                     val distance=x;val threshold=this.size.width*guestSwipeFraction
                                     if(!exiting){
@@ -453,6 +470,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                             OutlinedButton(onClick={runCatching{uri.openUri(current.link)}},modifier=Modifier.weight(1f)){Text("Shop")}
                         }
                     }
+                }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
                     TextButton(enabled=!busy&&!exiting&&index>0,onClick={undoVote()}){Text("↶ Undo")}
