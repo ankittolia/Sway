@@ -159,7 +159,24 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var job by remember{mutableStateOf<Job?>(null)};var generation by remember{mutableIntStateOf(0)}
     var paging by remember{mutableStateOf(false)};var attemptedCursor by remember{mutableStateOf<String?>(null)}
     val retailers=remember{mutableStateMapOf<String,String>()};val saved=remember{mutableStateMapOf<String,GuestLook>()}
-    val tasteHistory=remember{mutableStateListOf<GuestTasteVote>()}
+    val context=LocalContext.current
+    val tastePrefs=remember(context){context.getSharedPreferences("discover_style_v1",0)}
+    val tasteHistory=remember{mutableStateListOf<GuestTasteVote>().apply{
+        tastePrefs.getString("votes","").orEmpty().lineSequence().take(40).forEach{line->
+            val parts=line.split("|",limit=2)
+            if(parts.size==2 && parts[0] in listOf("1","0")){
+                val tags=parts[1].split(",").filter{it in styleTerms}.toSet()
+                if(tags.isNotEmpty())add(GuestTasteVote("",tags,parts[0]=="1"))
+            }
+        }
+    }}
+    fun persistTaste(){
+        val rows=tasteHistory.takeLast(40).mapNotNull{vote->
+            val tags=vote.tags.filter{it in styleTerms}.sorted()
+            if(tags.isEmpty())null else (if(vote.keep)"1" else "0")+"|"+tags.joinToString(",")
+        }
+        tastePrefs.edit().putString("votes",rows.joinToString("\n")).apply()
+    }
     var selectedTry by remember{mutableStateOf<GuestLook?>(null)}
     val photos=remember{mutableStateMapOf<String,ImageBitmap>()};val unavailable=remember{mutableStateMapOf<String,Boolean>()}
     fun load(next:Boolean=false){
@@ -237,16 +254,17 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     fun undoVote(){
         if(index<=0)return
         index--;val item=page?.looks?.getOrNull(index)?:return
-        saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h)
+        saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h);persistTaste()
     }
     fun vote(keep:Boolean){val item=current?:return;if(keep)saved[item.id]=item
-        tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>40)tasteHistory.removeAt(0)
+        tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>40)tasteHistory.removeAt(0);persistTaste()
         index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null})}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=24.sp,modifier=Modifier.weight(1f));TextButton(onClick={showSaved=!showSaved}){Text(if(showSaved)"Back to looks" else "♥ ${saved.size}")}}
         if(showSaved){
+            TextButton(onClick={tasteHistory.clear();persistTaste()}){Text("Reset style preferences")}
             if(saved.isEmpty())Text("Save a look to revisit it here.")
             LazyColumn(Modifier.weight(1f).fillMaxWidth()){
                 lazyListItems(saved.values.toList(),key={it.id}){item->Row(verticalAlignment=Alignment.CenterVertically){Text(item.title+" · "+item.seller,Modifier.weight(1f));if(item.tryId!=null) TextButton(onClick={selectedTry=item}){Text("Try on")};TextButton(onClick={runCatching{uri.openUri(item.link)}}){Text("Shop")};TextButton(onClick={saved.remove(item.id)}){Text("Remove")}}}
@@ -297,7 +315,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(gridMode){
                 val looks=page?.looks.orEmpty()
                 LazyVerticalGrid(columns=GridCells.Fixed(2),state=gridState,modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved)saved.remove(item.id) else saved[item.id]=item},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
+                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()} else {saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>40)tasteHistory.removeAt(0);persistTaste()}},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item})}
                     if(busy || paging) item(span={GridItemSpan(maxLineSpan)}){GuestLoadingBar(if(paging)"Finding more looks…" else "Finding your next looks…")}
                     if(busy&&looks.isEmpty())items(4){GuestLoadingCard(showDetails=true)}
                     if(!busy&&!paging) item(span={GridItemSpan(maxLineSpan)}){
