@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
     val session = remember { Session().apply { restore(prefs.getString("snapshot", "") ?: "") } }
     var revision by remember { mutableIntStateOf(0) }
     var destination by remember { mutableStateOf("Discover") }
+    var welcome by remember { mutableStateOf(!prefs.getBoolean("welcome_seen_v1",false)) }
+    fun dismissWelcome(){welcome=false;prefs.edit().putBoolean("welcome_seen_v1",true).apply()}
     val retailerFavorites=remember{mutableStateMapOf<String,GuestLook>()}
     var feed by remember { mutableStateOf("For You") }
     var light by remember { mutableStateOf(prefs.getBoolean("light", false)) }
@@ -170,6 +172,15 @@ class MainActivity : ComponentActivity() {
     val selection = if(light) Color(0xFFFCE0EB) else Color(0xFF543048)
     val scheme = if(light) lightColorScheme(primary=accent,onPrimary=onAccent,background=bg,onBackground=fg,surface=panel,onSurface=fg,onSurfaceVariant=muted,secondaryContainer=selection,onSecondaryContainer=fg,surfaceVariant=panel,outline=muted) else darkColorScheme(primary=accent,onPrimary=onAccent,background=bg,onBackground=fg,surface=panel,onSurface=fg,onSurfaceVariant=muted,secondaryContainer=selection,onSecondaryContainer=fg,surfaceVariant=panel,outline=muted)
     MaterialTheme(colorScheme=scheme, shapes=Shapes(small=RoundedCornerShape(12.dp),medium=RoundedCornerShape(20.dp),large=RoundedCornerShape(28.dp))) {
+        if(welcome){
+            androidx.compose.material3.AlertDialog(onDismissRequest={dismissWelcome()},title={Text("Meet your new style",fontFamily=FontFamily.Serif,fontSize=30.sp)},text={
+                Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Text("Discover clothing you love. Swipe right to save, left to pass.")
+                    Text("Build outfits from your collection and explore sample virtual try-on when available.")
+                    Text("No account or body photo needed to browse.",color=muted)
+                }
+            },confirmButton={Button(onClick={dismissWelcome()}){Text("Start exploring")}},dismissButton={TextButton(onClick={dismissWelcome()}){Text("Skip")}})
+        }
         Scaffold(containerColor=bg, bottomBar={
             NavigationBar(containerColor=panel,contentColor=fg,tonalElevation=0.dp) {
                 destinations.forEachIndexed { i,name ->
