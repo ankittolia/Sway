@@ -80,18 +80,42 @@ function configured(env){
   if(env.SWAY_PROVIDER==='hf-dedicated')return env.SWAY_BETA_ENABLED==='true'&&!!checkedURL(env.HF_DEDICATED_URL,'.hf.space')&&typeof env.HF_DEDICATED_KEY==='string'&&env.HF_DEDICATED_KEY.length>=32&&!!env.HF_TOKEN&&!!checkedURL(env.SUPABASE_URL,'.supabase.co')&&!!env.SUPABASE_SERVER_KEY;
   return false;
 }
-async function reserveInvite(token,env,fetcher){
+async function betaRPC(name,token,env,fetcher){
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
-  const url=new URL('/rest/v1/rpc/sway_reserve_beta_try_on',env.SUPABASE_URL);
+  const url=new URL('/rest/v1/rpc/'+name,env.SUPABASE_URL);
   const key=env.SUPABASE_SERVER_KEY;
   const auth=key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{};
   const res=await fetcher(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{...auth,apikey:key,'Content-Type':'application/json'},body:JSON.stringify({p_digest:hash})});
   if(!res.ok){await res.body?.cancel();throw new GatewayError(503,'Beta access temporarily unavailable');}
-  const result=JSON.parse(await boundedText(res,1000));
-  if(result==='unauthorized')throw new GatewayError(401,'Invalid beta access code');
+  return JSON.parse(await boundedText(res,1000));
+}
+async function reserveInvite(token,env,fetcher){
+  const result=await betaRPC('sway_reserve_beta_try_on',token,env,fetcher);
+  if(result==='unauthorized')throw new GatewayError(401,'SWAY session is not authorized');
   if(result==='paused')throw new GatewayError(503,'Beta try-on is temporarily paused. Please try again later.');
   if(result==='limit')throw new GatewayError(429,'Try-on allowance reached. Please try again later.');
   if(result!=='ok')throw new GatewayError(503,'Beta access temporarily unavailable');
+}
+async function enrollGuest(request,env,fetcher){
+  if(env.SWAY_GUEST_ENROLL_ENABLED!=='true'||env.SWAY_PROVIDER!=='hf-dedicated'||!configured(env)
+    ||typeof env.CATALOG_CLIENT_LIMIT?.limit!=='function'||typeof env.CATALOG_EDGE_LIMIT?.limit!=='function')
+      return json(503,{error:'Try-on beta is not open yet.'});
+  const auth=request.headers.get('Authorization')||'';
+  if(auth.length!==71||!/^Bearer [a-f0-9]{64}$/.test(auth))return json(401,{error:'Invalid SWAY session'});
+  if(request.body!==null)return json(400,{error:'Session request must not include data'});
+  const ip=request.headers.get('CF-Connecting-IP');
+  if(!ip||ip.length>64)return json(503,{error:'Session temporarily unavailable'});
+  try {
+    const client=await env.CATALOG_CLIENT_LIMIT.limit({key:'beta-enroll:'+ip});
+    const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'beta-enroll'});
+    if(!client.success||!edge.success)return json(429,{error:'Session setup busy. Try again later.'});
+    const result=await betaRPC('sway_enroll_guest',auth.slice(7),env,fetcher);
+    if(result==='ok')return json(200,{status:'ready'});
+    if(result==='closed'||result==='paused')return json(503,{error:'Try-on beta is not open yet.'});
+    if(result==='limit')return json(429,{error:'Beta enrollment is full.'});
+    if(result==='unauthorized')return json(401,{error:'This SWAY session is no longer authorized.'});
+    return json(503,{error:'Session temporarily unavailable'});
+  }catch{return json(503,{error:'Session temporarily unavailable'});}
 }
 async function dedicatedPreview(person,garment,category,photoType,env,fetcher){
   const form=new FormData();form.append('person',person,'person.jpg');form.append('garment',garment,'garment.jpg');
@@ -111,6 +135,7 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
   }
   if(request.method==='GET'&&(path==='/v1/catalog/search'||path==='/v1/discover'))return catalog(request,env,json,matches);
   if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),guest_catalog:guestCatalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
+  if(path==='/v1/beta/session'&&request.method==='POST')return enrollGuest(request,env,fetcher);
   if(path!=='/v1/try-on'||request.method!=='POST')return json(404,{error:'Not found'});
   if(!configured(env))return json(503,{error:'Sample-only try-on is not configured'});
   const auth=request.headers.get('authorization')||'';
