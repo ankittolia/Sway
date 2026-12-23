@@ -225,6 +225,7 @@ struct GuestDiscover:View {
     @State private var retailers:[String:String]=[:]
     @State private var saved:[String:GuestLook]=[:]
     @State private var showSaved=false
+    @State private var showOutfits=false
     @State private var outfitRotation=0
     @State private var selectedTry:GuestLook?
     @State private var photos:[URL:UIImage]=[:]
@@ -286,9 +287,12 @@ struct GuestDiscover:View {
         GeometryReader{viewport in
         ScrollView{
             VStack(alignment:.leading,spacing:12){
-                HStack{Text(gridMode ? "Discover":"For you").font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
-                Button("Test virtual try-on with samples",action:onSamples).buttonStyle(.bordered)
+                HStack{Text(showSaved ? "Your collection":(gridMode ? "Discover":"For you")).font(.system(size:24,design:.serif));Spacer();Button{showSaved.toggle()}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
+                if !showSaved{Button("Test virtual try-on with samples",action:onSamples).buttonStyle(.bordered)}
                 if showSaved{
+                    Text("\(saved.count) pieces you love").font(.subheadline).foregroundStyle(.secondary)
+                    Picker("Collection",selection:$showOutfits){Text("All favorites").tag(false);Text("Outfits").tag(true)}.pickerStyle(.segmented)
+                    if showOutfits{
                     let outfit=savedOutfit(Array(saved.values),rotation:outfitRotation)
                     Text("Outfit builder").font(.title2)
                     if outfit.isEmpty{Text("Save a top and bottom, or a dress, to build an outfit.")}
@@ -305,13 +309,17 @@ struct GuestDiscover:View {
                         if outfit.allSatisfy({$0.tryId==nil}){Text("Virtual try-on is available for approved garments only. Use sample garments to test.").font(.caption)}
                         Button("Mix another outfit"){outfitRotation=outfitRotation==Int.max ? 0:outfitRotation+1}
                     }
-                    Button("Reset style preferences"){tasteHistory=[];persistTaste()}
-                    if saved.isEmpty{Text("Save a look to revisit it here.")}
-                    LazyVStack(alignment:.leading){
-                        ForEach(saved.values.sorted{$0.title<$1.title}){item in
-                            HStack{Text(item.title+" · "+item.seller);Spacer();if item.tryId != nil {Button("Try on"){selectedTry=item}};Link("Shop",destination:item.link);Button("Remove"){saved.removeValue(forKey:item.id)}}
+
+                    }else if saved.isEmpty{
+                        VStack(spacing:12){Image(systemName:"heart").font(.system(size:48)).foregroundStyle(.pink);Text("Find something you love").font(.title2.bold());Text("Swipe right to save your favorites.").foregroundStyle(.secondary);Button("Explore looks"){showSaved=false}.buttonStyle(.borderedProminent)}.frame(maxWidth:.infinity).padding(.vertical,48)
+                    }else{
+                        LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:14){
+                            ForEach(saved.values.sorted{$0.title<$1.title}){item in
+                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)};persistTaste()},onTry:{selectedTry=item})
+                            }
                         }
                     }
+
                 }else{
                     HStack(spacing:8){
                         HStack(spacing:6){
