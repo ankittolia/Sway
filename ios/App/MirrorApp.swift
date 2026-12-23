@@ -26,7 +26,8 @@ struct SwayView: View {
     @State private var offset = CGSize.zero
     @Namespace private var indicator
     private let feeds = ["For You","Trending","New","Deals"]
-    private let destinations = ["Discover","Stylist","Mirror","Closet","You"]
+    @State private var retailerFavorites:[String:GuestLook]=[:]
+    private let destinations = ["Discover","Stylist","Mirror","Collection","You"]
     private let icons = ["rectangle.stack","sparkles","viewfinder","heart","person.crop.circle"]
     private var bg: Color { light ? Color(red:0.973,green:0.961,blue:0.937) : Color(red:0.078,green:0.102,blue:0.094) }
     private var panel: Color { light ? Color(red:0.933,green:0.910,blue:0.867) : Color(red:0.137,green:0.176,blue:0.161) }
@@ -48,7 +49,7 @@ struct SwayView: View {
                 Text("sway.").font(.system(size:34,weight:.bold))
                 Spacer()
                 Button { light.toggle() } label: { Image(systemName:light ? "moon" : "sun.max").frame(minWidth:44,minHeight:44) }.buttonStyle(.plain).accessibilityLabel(light ? "Dark theme" : "Light theme")
-                Button { destination = "Closet" } label: { Label("\(session.savedCount())",systemImage:"heart").frame(minHeight:44) }.buttonStyle(.plain).accessibilityLabel("Saved looks: \(session.savedCount())")
+                Button { destination = "Collection" } label: { Label("\(retailerFavorites.count)",systemImage:"heart").frame(minHeight:44) }.buttonStyle(.plain).accessibilityLabel("Saved looks: \(retailerFavorites.count)")
             }.padding(.horizontal,16)
             // System tabs adopt the platform's native appearance (Liquid Glass on iOS 26+).
             TabView(selection:$destination) {
@@ -92,7 +93,7 @@ struct SwayView: View {
         Group {
                 switch name {
                 case "Discover":
-                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100)) }
+                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites) }
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
@@ -119,7 +120,9 @@ struct SwayView: View {
                             }
                         }
                     }
-                case "Closet":
+                case "Collection":
+                    GuestDiscover(onSamples:{destination="Discover";showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,collectionOnly:true,onExplore:{showSamples=false;destination="Discover"})
+                case "Sample collection":
                     ScrollView {
                         VStack(alignment:.leading,spacing:14) {
                             heading("Your collection")

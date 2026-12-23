@@ -55,7 +55,7 @@ private val ink = Color(0xFF141A18)
 private val lime = Color(0xFFE6CC9F)
 private val ivory = Color(0xFFF8F5EF)
 private val feeds = listOf("For You", "Trending", "New", "Deals")
-private val destinations = listOf("Discover", "Stylist", "Mirror", "Closet", "You")
+private val destinations = listOf("Discover", "Stylist", "Mirror", "Collection", "You")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
     val session = remember { Session().apply { restore(prefs.getString("snapshot", "") ?: "") } }
     var revision by remember { mutableIntStateOf(0) }
     var destination by remember { mutableStateOf("Discover") }
+    val retailerFavorites=remember{mutableStateMapOf<String,GuestLook>()}
     var feed by remember { mutableStateOf("For You") }
     var light by remember { mutableStateOf(prefs.getBoolean("light", false)) }
     var category by remember { mutableStateOf(session.category) }
@@ -185,7 +186,7 @@ class MainActivity : ComponentActivity() {
                     Text("sway.",fontSize=34.sp,fontWeight=FontWeight.Bold,color=fg)
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick={light=!light;prefs.edit().putBoolean("light",light).apply()}) { SwayIcon(if(light) "moon" else "sun",accent,Modifier.size(24.dp),if(light) "Dark theme" else "Light theme") }
-                    TextButton(onClick={destination="Closet"}) { SwayIcon("heart",accent,Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text(saved.size.toString()) }
+                    TextButton(onClick={destination="Collection"}) { SwayIcon("heart",accent,Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text(retailerFavorites.size.toString()) }
                 }
                 if (activeJob != null || pendingJobs.isNotEmpty() || completedNotice || generationError != null) {
                     Surface(shape=RoundedCornerShape(14.dp), color=panel, modifier=Modifier.fillMaxWidth()) {
@@ -202,7 +203,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
-                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt())
+                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites)
                     "Samples" -> {
                         TextButton(onClick={destination="Discover"}){Text("Back to live discovery")}
                         if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Developer try-on tools",Modifier.weight(1f)); Text("→")}
@@ -352,7 +353,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    "Closet" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    "Collection" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,collectionOnly=true,onExplore={destination="Discover"})
+                    "Sample collection" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Your collection",fontSize=30.sp,fontFamily=FontFamily.Serif)
                         if(history.isNotEmpty()) TextButton(onClick={destination="Mirror";selectedResult=history.first();comparison="After"}){Text("View ${history.size} recent try-ons")}
                         if(saved.isEmpty()) Text("Save a look to start your collection.")
