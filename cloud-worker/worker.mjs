@@ -129,15 +129,17 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher)
     const catalogId=form.get('catalog_item');
     if(form.get('sample_consent')!=='true')return json(400,{error:'Sample-image consent required'});
     if(catalogId!==null){
-      if(useInvite||typeof catalogId!=='string'||form.has('garment')||form.has('category')||form.has('photo_type')||form.getAll('catalog_item').length!==1)return json(400,{error:'Invalid catalog try-on request'});
+      if(typeof catalogId!=='string'||form.has('garment')||form.has('category')||form.has('photo_type')||form.getAll('catalog_item').length!==1)return json(400,{error:'Invalid catalog try-on request'});
       const entry=approvedGarments(env).find(e=>e.id===catalogId);
       if(!entry)return json(403,{error:'This garment is not approved for try-on'});
       if(!await validPhoto(person))return json(400,{error:'Use a JPEG sample up to 2 MB'});
+      // Reserve a beta attempt before fetching any retailer image or invoking the GPU.
+      if(useInvite)await reserveInvite(auth.slice(7),env,fetcher);
       garment=await fetchApprovedGarment(entry,fetcher);category=entry.category;type=entry.photo_type;
     }
     if(!['tops','bottoms','one-pieces'].includes(category)||!['flat-lay','model'].includes(type))return json(400,{error:'Select a garment category and photo type'});
     if(!await validPhoto(person)||!await validPhoto(garment))return json(400,{error:'Use JPEG photos up to 2 MB each'});
-    if(useInvite){await reserveInvite(auth.slice(7),env,fetcher);return await dedicatedPreview(person,garment,category,type,env,fetcher);}
+    if(useInvite){if(catalogId===null)await reserveInvite(auth.slice(7),env,fetcher);return await dedicatedPreview(person,garment,category,type,env,fetcher);}
     return await gradio(person,garment,category,type,env,fetcher);
   }catch(e){return json(e instanceof GatewayError?e.status:502,{error:e instanceof GatewayError?e.message:'Try-on unavailable. Please try later.'});}
 }};}
