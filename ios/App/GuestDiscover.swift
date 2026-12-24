@@ -477,10 +477,10 @@ struct GuestDiscover:View {
         .safeAreaInset(edge:.bottom){
             if !gridMode && !showSaved && look != nil {
                 HStack(spacing:12){
-                    Button{undoVote()}label:{Label("Undo",systemImage:"arrow.uturn.backward")}.disabled(index==0)
+                    Button{undoVote()}label:{Label("Undo",systemImage:"arrow.uturn.backward").frame(minHeight:44)}.accessibilityLabel("Undo last swipe").disabled(index==0)
                     Spacer()
-                    Button{vote(false)}label:{Label("Pass",systemImage:"xmark")}.buttonStyle(.bordered)
-                    Button{vote(true)}label:{Label("Like",systemImage:"heart.fill")}.buttonStyle(.borderedProminent)
+                    Button{vote(false)}label:{Label("Pass",systemImage:"xmark").frame(minHeight:44)}.buttonStyle(.bordered).accessibilityLabel("Pass this look")
+                    Button{vote(true)}label:{Label("Like",systemImage:"heart.fill").frame(minHeight:44)}.buttonStyle(.borderedProminent).accessibilityLabel("Like and save this look")
                 }.disabled(busy || exiting).padding(.vertical,6).background(.regularMaterial)
             }
         }
