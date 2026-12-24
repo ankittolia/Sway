@@ -329,6 +329,7 @@ struct GuestDiscover:View {
                 if accountAccess != nil{
                     Toggle("Sync new favorite changes",isOn:$favoriteSync.enabled).onAppear{favoriteSync.reset(accountAccess)}
                     if !favoriteSync.status.isEmpty{Text(favoriteSync.status).font(.caption)}
+                    if favoriteSync.enabled && !favoriteSync.failed.isEmpty{Button("Retry failed changes (\(favoriteSync.failed.count))"){favoriteSync.retry(accountAccess)}}
                 }
                 if showSaved,let access=accountAccess{
                     Button("Restore cloud collection"){
@@ -768,23 +769,26 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
 @MainActor final class GuestFavoriteSync:ObservableObject{
     @Published var enabled=false
     @Published var status=""
+    @Published private(set) var failed:[String:Bool]=[:]
+    func retry(_ token:String?){let snapshot=failed;for (id,keep) in snapshot{enqueue(token,id,keep)}}
     private var access:String?
     private var epoch=UUID()
     private var tail:Task<Void,Never>?
     func reset(_ next:String?){
         guard access != next else{return}
-        epoch=UUID();tail?.cancel();tail=nil;access=next;enabled=false;status=""
+        epoch=UUID();tail?.cancel();tail=nil;access=next;enabled=false;status="";failed=[:]
     }
     func enqueue(_ token:String?,_ id:String,_ keep:Bool){
         guard enabled,let token,access==token else{return}
+        failed.removeValue(forKey:id)
         let previous=tail,generation=epoch
         tail=Task{@MainActor [weak self] in
             await previous?.value
             guard let self,!Task.isCancelled,self.epoch==generation else{return}
             do{
                 try await guestWriteItem(token,id,keep)
-                if self.epoch==generation{self.status="Cloud collection updated."}
-            }catch{if self.epoch==generation{self.status="Cloud conflict or unavailable. Local change kept."}}
+                if self.epoch==generation{self.failed.removeValue(forKey:id);self.status="Cloud collection updated."}
+            }catch{if self.epoch==generation{self.failed[id]=keep;self.status="Cloud conflict or unavailable. Local change kept."}}
         }
     }
 }
