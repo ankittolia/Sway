@@ -198,6 +198,7 @@ private func rankGuestLooks(_ looks:[GuestLook],category:String,budget:Int,histo
     }
     return result
 }
+private struct PhotoLoadKey:Equatable { let urls:[URL];let retry:Int }
 struct GuestDiscover:View {
     let onSamples:()->Void
     var preferredAudience:String="All"
@@ -205,6 +206,7 @@ struct GuestDiscover:View {
     var preferredBudgetCents:Int=15000
     init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
     @State private var query=""
+    @State private var photoRetry=0
     @State private var category="all"
     @State private var brand=""
     @State private var brandInput=""
@@ -411,7 +413,7 @@ struct GuestDiscover:View {
                                     ZStack{
                                         if let url=look.image,let photo=photos[url]{Image(uiImage:photo).resizable().scaledToFit().transition(.opacity)}
                                         else if let url=look.image,!unavailable.contains(url){ProgressView().tint(.accentColor).accessibilityLabel("Loading retailer photo")}
-                                        else{Text("Retailer photo unavailable").font(.caption).foregroundStyle(.secondary)}
+                                        else{VStack{Text("Retailer photo unavailable");if let url=look.image{Button("Retry photo"){unavailable.remove(url);photoRetry+=1}}}.font(.caption).foregroundStyle(.secondary)}
                                     }.frame(maxWidth:.infinity,maxHeight:.infinity)
                                         
                                     if offset.width != 0 {
@@ -499,7 +501,7 @@ struct GuestDiscover:View {
                 if page?.looks.isEmpty != false && saved.isEmpty{retailers=[:]}
             }
         }
-        .task(id:photoURLs){
+        .task(id:PhotoLoadKey(urls:photoURLs,retry:photoRetry)){
             let urls=photoURLs
             photos=photos.filter{urls.contains($0.key)}
             unavailable=unavailable.intersection(urls)
