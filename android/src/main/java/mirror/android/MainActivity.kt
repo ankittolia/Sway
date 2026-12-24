@@ -72,6 +72,29 @@ class MainActivity : ComponentActivity() {
     var revision by remember { mutableIntStateOf(0) }
     var destination by remember { mutableStateOf("Discover") }
     val accountToken=remember{mutableStateOf<String?>(null)}
+    val accountBusy=remember{mutableStateOf(false)}
+    val accountMessage=remember{mutableStateOf("")}
+    LaunchedEffect(Unit){
+        
+        if(swayAccessFresh(accountToken.value))return@LaunchedEffect
+        accountToken.value=null
+        accountBusy.value=true
+        try{
+            accountToken.value=withContext(Dispatchers.IO){
+                val refresh=SwayCredentialVault.read(context) ?: return@withContext null
+                val conn=java.net.URL("https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/refresh").openConnection() as java.net.HttpURLConnection
+                try{
+                    conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000;conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json")
+                    conn.outputStream.use{it.write(org.json.JSONObject().put("refresh_token",refresh).toString().toByteArray(Charsets.UTF_8))}
+                    if(conn.responseCode==401){SwayCredentialVault.clear(context);return@withContext null}
+                    if(conn.responseCode!=200)throw IllegalStateException()
+                    val result=org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+                    SwayCredentialVault.save(context,result.getString("refresh_token"));result.getString("access_token")
+                }finally{conn.disconnect()}
+            }
+        }catch(e:CancellationException){throw e}catch(e:Exception){accountMessage.value="Session could not be restored. Reopen Profile to retry."}finally{accountBusy.value=false}
+    }
+
     var audience by remember { mutableStateOf(prefs.getString("shopping_audience","All") ?: "All") }
     fun setAudience(value:String){audience=value;prefs.edit().putString("shopping_audience",value).apply()}
     var welcome by remember { mutableStateOf(!prefs.getBoolean("welcome_seen_v1",false)) }
@@ -412,7 +435,7 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Make it yours",fontSize=30.sp,fontFamily=FontFamily.Serif)
-                        SwayEmailAccount(accountToken)
+                        SwayEmailAccount(accountToken,accountBusy,accountMessage)
                         Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.",style=MaterialTheme.typography.bodyMedium)
                         Text("Shopping preference")
                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Men","Women").forEach{v->FilterChip(selected=audience==v,onClick={setAudience(v)},label={Text(v)})}}
@@ -512,34 +535,15 @@ class MainActivity : ComponentActivity() {
 
 
 
-@Composable private fun SwayEmailAccount(accountToken:MutableState<String?>){
+@Composable private fun SwayEmailAccount(accountToken:MutableState<String?>,accountBusy:MutableState<Boolean>,accountMessage:MutableState<String>){
     val context=LocalContext.current
     var email by remember{mutableStateOf("")}
     var code by remember{mutableStateOf("")}
     var sent by remember{mutableStateOf(false)}
-    var busy by remember{mutableStateOf(false)}
+    var busy by accountBusy
     var token by accountToken
-    var message by remember{mutableStateOf("")}
+    var message by accountMessage
     val scope=rememberCoroutineScope()
-    LaunchedEffect(Unit){
-        if(swayAccessFresh(token))return@LaunchedEffect
-        token=null
-        busy=true
-        try{
-            token=withContext(Dispatchers.IO){
-                val refresh=SwayCredentialVault.read(context) ?: return@withContext null
-                val conn=java.net.URL("https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/refresh").openConnection() as java.net.HttpURLConnection
-                try{
-                    conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000;conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json")
-                    conn.outputStream.use{it.write(org.json.JSONObject().put("refresh_token",refresh).toString().toByteArray(Charsets.UTF_8))}
-                    if(conn.responseCode==401){SwayCredentialVault.clear(context);return@withContext null}
-                    if(conn.responseCode!=200)throw IllegalStateException()
-                    val result=org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
-                    SwayCredentialVault.save(context,result.getString("refresh_token"));result.getString("access_token")
-                }finally{conn.disconnect()}
-            }
-        }catch(e:CancellationException){throw e}catch(e:Exception){message="Session could not be restored. Reopen Profile to retry."}finally{busy=false}
-    }
     fun submit(){
         if(busy)return
         busy=true;message=""
