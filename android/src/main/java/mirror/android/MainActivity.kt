@@ -177,6 +177,7 @@ class MainActivity : ComponentActivity() {
             var chosen by remember{mutableStateOf(category)}
             var chosenBudget by remember{mutableStateOf(budget.coerceIn(25f,250f))}
             var practiced by remember{mutableStateOf("")}
+            var styles by remember{mutableStateOf(setOf<String>())}
             androidx.compose.material3.AlertDialog(onDismissRequest={dismissWelcome()},title={Text(listOf("Find your kind of style","Make it yours","Swipe. Style. Repeat.")[step],fontFamily=FontFamily.Serif,fontSize=30.sp)},text={
                 Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                     Text("Step ${step+1} of 3",color=accent)
@@ -184,6 +185,8 @@ class MainActivity : ComponentActivity() {
                         0->{Text("Discover clothing, save favorites and build outfits.");Text("No account or body photo needed to browse.",color=muted)}
                         1->{Text("What would you like to explore?")
                             listOf("All","Jackets","Shirts","Pants").chunked(2).forEach{pair->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){pair.forEach{c->FilterChip(selected=chosen==c,onClick={chosen=c},label={Text(c)})}}}
+                            Text("Choose styles you like (optional)")
+                            listOf("Casual","Streetwear","Classic","Minimal").chunked(2).forEach{pair->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){pair.forEach{v->FilterChip(selected=v in styles,onClick={styles=if(v in styles)styles-v else styles+v},label={Text(v)})}}}
                             Text("Preferred budget: $"+chosenBudget.toInt())
                             Slider(value=chosenBudget,onValueChange={chosenBudget=it},valueRange=25f..250f,steps=44)
                             Text("You can change these anytime.",color=muted)}
@@ -193,7 +196,7 @@ class MainActivity : ComponentActivity() {
                             Text("Swipe left to pass, right to save. Try-on is optional.",color=muted)}
                     }
                 }
-            },confirmButton={Button(onClick={if(step<2)step++ else{category=chosen;budget=chosenBudget;session.updateCategory(chosen);session.updateBudget((chosenBudget*100).toInt());refresh();dismissWelcome()}}){Text(if(step==2)"Explore my style" else "Continue")}},dismissButton={Row{if(step>0)TextButton(onClick={step--}){Text("Back")};TextButton(onClick={dismissWelcome()}){Text("Skip")}}})
+            },confirmButton={Button(onClick={if(step<2)step++ else{category=chosen;budget=chosenBudget;session.updateCategory(chosen);session.updateBudget((chosenBudget*100).toInt());val tags=styles.flatMap{when(it){"Casual"->listOf("tee","denim","cotton");"Streetwear"->listOf("oversized","hoodie","graphic");"Classic"->listOf("classic","shirt","wool");else->listOf("black","white","beige")}}.distinct();if(tags.isNotEmpty()){val taste=context.getSharedPreferences("discover_style_v1",0);val old=taste.getString("votes","").orEmpty();taste.edit().putString("votes",(listOf("1|"+tags.joinToString(","))+old.lineSequence().filter{it.isNotBlank()}.toList()).takeLast(200).joinToString("\n")).apply()};refresh();dismissWelcome()}}){Text(if(step==2)"Explore my style" else "Continue")}},dismissButton={Row{if(step>0)TextButton(onClick={step--}){Text("Back")};TextButton(onClick={dismissWelcome()}){Text("Skip")}}})
         }
         Scaffold(containerColor=bg, bottomBar={
             NavigationBar(containerColor=panel,contentColor=fg,tonalElevation=0.dp) {
