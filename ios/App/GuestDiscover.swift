@@ -250,6 +250,21 @@ struct GuestDiscover:View {
     @Binding var samplePhoto:Data?
     let collectionOnly:Bool
     let accountAccess:String?
+    @State private var syncEnabled=false
+    @State private var writeStatus=""
+    @State private var writeJob:Task<Void,Never>?
+    private func syncItem(_ id:String,_ keep:Bool){
+        guard syncEnabled,let access=accountAccess else{return}
+        let previous=writeJob,epoch=cloudGeneration
+        writeJob=Task{@MainActor in
+            await previous?.value
+            guard !Task.isCancelled,cloudGeneration==epoch else{return}
+            do{
+                try await guestWriteItem(access,id,keep)
+                if cloudGeneration==epoch{writeStatus="Cloud collection updated."}
+            }catch{if cloudGeneration==epoch{writeStatus="Cloud conflict or unavailable. Local change kept."}}
+        }
+    }
     @State private var cloudJob:Task<Void,Never>?
     @State private var cloudGeneration=UUID()
     @State private var cloudStatus=""
@@ -307,7 +322,7 @@ struct GuestDiscover:View {
     private func vote(_ keep:Bool){
         guard !busy,let look else{return}
         swipeAddedSaves[look.id]=keep && saved[look.id]==nil
-        if keep{saved[look.id]=look}
+        if keep{saved[look.id]=look;syncItem(look.id,true)}
         if swipeAddedSaves.count>240,let key=swipeAddedSaves.keys.first{swipeAddedSaves.removeValue(forKey:key)}
         tasteHistory.append(GuestTasteVote(id:look.id,tags:guestTasteTags(look),keep:keep));if tasteHistory.count>200{tasteHistory.removeFirst()};persistTaste()
         offset = .zero;index+=1
@@ -315,7 +330,7 @@ struct GuestDiscover:View {
         UIImpactFeedbackGenerator(style:.soft).impactOccurred()
         if (page?.looks.count ?? 0)-index <= 3,let cursor=page?.cursor,cursor != attemptedCursor{search(next:true)}
     }
-    private func undoVote(){if index>0{index-=1;if let look{if swipeAddedSaves.removeValue(forKey:look.id)==true{saved.removeValue(forKey:look.id)};if let h=tasteHistory.lastIndex(where:{$0.id==look.id}){tasteHistory.remove(at:h)};persistTaste()}}}
+    private func undoVote(){if index>0{index-=1;if let look{if swipeAddedSaves.removeValue(forKey:look.id)==true{saved.removeValue(forKey:look.id);syncItem(look.id,false)};if let h=tasteHistory.lastIndex(where:{$0.id==look.id}){tasteHistory.remove(at:h)};persistTaste()}}}
     private var activeFilters:GuestFilters{GuestFilters(category:category,brand:brand,shop:shop,color:color,size:size,budget:budget)}
     private var filterSummary:String{
         [category=="all" ? "" : category.capitalized,brand,retailers[shop] ?? shop,size,color,budget.isEmpty ? "" : "≤ USD "+budget].filter{!$0.isEmpty}.joined(separator:" · ")
@@ -324,6 +339,10 @@ struct GuestDiscover:View {
         GeometryReader{viewport in
         ScrollView{
             VStack(alignment:.leading,spacing:12){
+                if accountAccess != nil{
+                    Toggle("Sync new favorite changes",isOn:$syncEnabled)
+                    if !writeStatus.isEmpty{Text(writeStatus).font(.caption)}
+                }
                 if showSaved,let access=accountAccess{
                     Button("Restore cloud collection"){
                         cloudBusy=true
@@ -366,7 +385,7 @@ struct GuestDiscover:View {
                     else{
                         HStack(alignment:.top,spacing:8){
                             ForEach(outfit){item in
-                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id)},onTry:{selectedTry=item},onDetails:{detail=item})
+                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id);syncItem(item.id,false)},onTry:{selectedTry=item},onDetails:{detail=item})
                                     .frame(maxWidth:.infinity)
                             }
                         }
@@ -382,7 +401,7 @@ struct GuestDiscover:View {
                     }else{
                         LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:14){
                             ForEach(saved.values.sorted{$0.title<$1.title}){item in
-                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)};persistTaste()},onTry:{selectedTry=item},onDetails:{detail=item})
+                                GuestGridCard(item:item,saved:true,onSave:{saved.removeValue(forKey:item.id);syncItem(item.id,false);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)};persistTaste()},onTry:{selectedTry=item},onDetails:{detail=item})
                             }
                         }
                     }
@@ -411,8 +430,8 @@ struct GuestDiscover:View {
                         LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],alignment:.leading,spacing:14){
                             ForEach(looks){item in
                                 GuestGridCard(item:item,saved:saved[item.id] != nil,onSave:{
-                                    if saved[item.id] != nil{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
-                                    else{saved[item.id]=item;tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>200{tasteHistory.removeFirst()}};persistTaste()
+                                    if saved[item.id] != nil{saved.removeValue(forKey:item.id);syncItem(item.id,false);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
+                                    else{saved[item.id]=item;syncItem(item.id,true);tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>200{tasteHistory.removeFirst()}};persistTaste()
                                 },onTry:{selectedTry=item},onDetails:{detail=item}).task(id:nearTail.contains(item.id) ? page?.cursor : nil){
                                     guard nearTail.contains(item.id),let cursor=page?.cursor,cursor != attemptedCursor else{return}
                                     do{try await Task.sleep(for:.milliseconds(550))}catch{return}
@@ -553,12 +572,12 @@ struct GuestDiscover:View {
                 }
             }
         }
-        .onChange(of:accountAccess){_,_ in cloudGeneration=UUID();cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus=""}
-        .onDisappear{cloudGeneration=UUID();cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus="";generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];tasteHistory=[];retailers=[:];localSaved=false}
+        .onChange(of:accountAccess){_,_ in cloudGeneration=UUID();writeJob?.cancel();writeJob=nil;syncEnabled=false;writeStatus="";cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus=""}
+        .onDisappear{cloudGeneration=UUID();writeJob?.cancel();writeJob=nil;syncEnabled=false;writeStatus="";cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus="";generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];tasteHistory=[];retailers=[:];localSaved=false}
         .sheet(item:$detail){item in
             GuestProductDetails(item:item,saved:saved[item.id] != nil,onSave:{
-                if saved[item.id] != nil{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
-                else{saved[item.id]=item;tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>200{tasteHistory.removeFirst()}};persistTaste()
+                if saved[item.id] != nil{saved.removeValue(forKey:item.id);syncItem(item.id,false);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
+                else{saved[item.id]=item;syncItem(item.id,true);tasteHistory.append(GuestTasteVote(id:item.id,tags:guestTasteTags(item),keep:true));if tasteHistory.count>200{tasteHistory.removeFirst()}};persistTaste()
             },onTry:{detail=nil;Task{@MainActor in try? await Task.sleep(for:.milliseconds(350));selectedTry=item}})
         }
         .sheet(item:$selectedTry){item in
@@ -742,4 +761,19 @@ private func guestCloudIds(_ access:String) async throws -> Set<String>{
         cursor=next
     }while cursor != nil
     return ids
+}
+
+private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throws{
+    var components=URLComponents(string:guestOrigin+"/v1/account/collection/item")!
+    components.queryItems=[URLQueryItem(name:"item",value:id)]
+    var request=URLRequest(url:components.url!)
+    request.setValue("Bearer "+access,forHTTPHeaderField:"Authorization")
+    let data=try await guestBytes(request,limit:2048)
+    guard let row=try JSONSerialization.jsonObject(with:data) as? [String:Any],let revision=row["revision"] as? Int,let saved=row["saved"] as? Bool else{throw GuestFailure(message:"Invalid collection")}
+    if saved==keep{return}
+    try Task.checkCancellation()
+    request.httpMethod="PUT"
+    request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+    request.httpBody=try JSONSerialization.data(withJSONObject:["saved":keep,"revision":revision])
+    _=try await guestBytes(request,limit:2048)
 }
