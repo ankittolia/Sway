@@ -767,6 +767,27 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
 }
 
 @MainActor final class GuestFavoriteSync:ObservableObject{
+    private struct Journal:Codable{let subject:String;let items:[String:Bool]}
+    private var journal:[String:Bool]=[:]
+    private var journalURL:URL{
+        FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("favorite-pending-v1.json")
+    }
+    private func erase(){try? FileManager.default.removeItem(at:journalURL)}
+    private func persist()->Bool{
+        guard let subject=guestSyncSubject(access) else{return false}
+        do{
+            try FileManager.default.createDirectory(at:journalURL.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try JSONEncoder().encode(Journal(subject:subject,items:journal)).write(to:journalURL,options:[.atomic,.completeFileProtection])
+            var url=journalURL;var values=URLResourceValues();values.isExcludedFromBackup=true;try url.setResourceValues(values)
+            return true
+        }catch{return false}
+    }
+    private func restore(){
+        journal=[:]
+        guard let data=try? Data(contentsOf:journalURL),let row=try? JSONDecoder().decode(Journal.self,from:data),row.subject==guestSyncSubject(access) else{erase();return}
+        journal=row.items.filter{!$0.key.isEmpty && $0.key.utf8.count<=256}
+        failed=journal
+    }
     @Published var enabled=false
     @Published var status=""
     @Published private(set) var failed:[String:Bool]=[:]
@@ -778,10 +799,15 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
     func reset(_ next:String?){
         guard access != next else{return}
         if let subject=guestSyncSubject(access),subject==guestSyncSubject(next){access=next;return}
-        epoch=UUID();tail?.cancel();tail=nil;access=next;enabled=false;status="";failed=[:];latest=[:]
+        let previous=access
+        epoch=UUID();tail?.cancel();tail=nil;access=next;enabled=false;status="";failed=[:];latest=[:];journal=[:]
+        if previous != nil || next == nil{erase()}
+        if next != nil{restore()}
     }
     func enqueue(_ token:String?,_ id:String,_ keep:Bool){
         guard enabled,let token,access==token else{return}
+        journal[id]=keep
+        guard persist() else{failed[id]=keep;status="Could not save pending change on device.";return}
         let version=UUID();latest[id]=version
         failed.removeValue(forKey:id)
         let previous=tail,generation=epoch
@@ -790,7 +816,7 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
             guard let self,!Task.isCancelled,self.epoch==generation,self.latest[id]==version,let current=self.access else{return}
             do{
                 try await guestWriteItem(current,id,keep)
-                if self.epoch==generation && self.latest[id]==version{self.latest.removeValue(forKey:id);self.failed.removeValue(forKey:id);self.status="Cloud collection updated."}
+                if self.epoch==generation && self.latest[id]==version{self.latest.removeValue(forKey:id);self.journal.removeValue(forKey:id);if self.persist(){self.failed.removeValue(forKey:id);self.status="Cloud collection updated."}else{self.journal[id]=keep;self.failed[id]=keep;self.status="Cloud updated; local recovery record could not be cleared."}}
             }catch{if self.epoch==generation && self.latest[id]==version{self.latest.removeValue(forKey:id);self.failed[id]=keep;self.status="Cloud conflict or unavailable. Local change kept."}}
         }
     }
