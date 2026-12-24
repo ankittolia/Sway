@@ -327,3 +327,28 @@ test('Google credential exchange is independently gated and delegates verificati
     if(status===200)assert.deepEqual(await r.json(),{access_token:'a.b.c',refresh_token:'rotated',expires_in:3600});
   }
 });
+
+test('Apple credential exchange is independently gated and delegates verification',async()=>{
+  const input={id_token:'a.b.c',nonce:'n'.repeat(32)};
+  const config={...accountEnv,SWAY_APPLE_SIGNIN_ENABLED:'true'};
+  assert.equal((await createWorker(noCalls).fetch(accountRequest('apple',input),accountEnv)).status,503);
+  assert.equal((await createWorker(noCalls).fetch(accountRequest('apple',{...input,nonce:'short'}),config)).status,400);
+  assert.equal((await createWorker(noCalls).fetch(accountRequest('apple',input),{...config,CATALOG_EDGE_LIMIT:{limit:async()=>({success:false})}})).status,429);
+  for(const [upstream,status] of [[200,200],[400,401],[429,429],[503,503]]){
+    const r=await createWorker(async(url,init)=>{
+      assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/token?grant_type=id_token');
+      assert.equal(init.redirect,'error');assert.equal(init.headers.apikey,'public_test');
+      assert.deepEqual(JSON.parse(init.body),{provider:'apple',...input});
+      return Response.json({access_token:'a.b.c',refresh_token:'rotated',expires_in:3600,extra:'omit'},{status:upstream});
+    }).fetch(accountRequest('apple',{...input,provider:'google'},undefined),config);
+    assert.equal(r.status,status);assert.equal(r.headers.get('Cache-Control'),'no-store');
+    if(status===200)assert.deepEqual(await r.json(),{access_token:'a.b.c',refresh_token:'rotated',expires_in:3600});
+  }
+});
+
+test('Google and Apple flags cannot enable each other',async()=>{
+  const input={id_token:'a.b.c',nonce:'n'.repeat(32)};
+  for(const [route,flag] of [['apple','SWAY_GOOGLE_SIGNIN_ENABLED'],['google','SWAY_APPLE_SIGNIN_ENABLED']]){
+    assert.equal((await createWorker(noCalls).fetch(accountRequest(route,input),{...accountEnv,[flag]:'true'})).status,503);
+  }
+});
