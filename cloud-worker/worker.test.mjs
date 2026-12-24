@@ -309,3 +309,21 @@ test('logout forwards bearer and no body; session excludes anonymous users',asyn
     if(!anonymous)assert.deepEqual(await res.json(),{id});
   }
 });
+
+test('Google credential exchange is independently gated and delegates verification',async()=>{
+  const input={id_token:'a.b.c',nonce:'n'.repeat(32)};
+  const config={...accountEnv,SWAY_GOOGLE_SIGNIN_ENABLED:'true'};
+  assert.equal((await createWorker(noCalls).fetch(accountRequest('google',input),accountEnv)).status,503);
+  assert.equal((await createWorker(noCalls).fetch(accountRequest('google',{...input,nonce:'short'}),config)).status,400);
+  assert.equal((await createWorker(noCalls).fetch(accountRequest('google',input),{...config,CATALOG_EDGE_LIMIT:{limit:async()=>({success:false})}})).status,429);
+  for(const [upstream,status] of [[200,200],[400,401],[429,429],[503,503]]){
+    const r=await createWorker(async(url,init)=>{
+      assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/token?grant_type=id_token');
+      assert.equal(init.redirect,'error');assert.equal(init.headers.apikey,'public_test');
+      assert.deepEqual(JSON.parse(init.body),{provider:'google',...input});
+      return Response.json({access_token:'a.b.c',refresh_token:'rotated',expires_in:3600,extra:'omit'},{status:upstream});
+    }).fetch(accountRequest('google',{...input,provider:'apple'},undefined),config);
+    assert.equal(r.status,status);assert.equal(r.headers.get('Cache-Control'),'no-store');
+    if(status===200)assert.deepEqual(await r.json(),{access_token:'a.b.c',refresh_token:'rotated',expires_in:3600});
+  }
+});
