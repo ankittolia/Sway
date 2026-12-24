@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
-                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredAudience=audience,preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
+                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredAudience=audience,preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,accountAccess=accountToken.value,samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
                     "Samples" -> {
                         TextButton(onClick={destination="Discover"}){Text("Back to live discovery")}
                         if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Developer try-on tools",Modifier.weight(1f)); Text("→")}
