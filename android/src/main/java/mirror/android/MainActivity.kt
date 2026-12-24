@@ -179,6 +179,7 @@ class MainActivity : ComponentActivity() {
             var chosen by remember{mutableStateOf(category)}
             var chosenBudget by remember{mutableStateOf(budget.coerceIn(25f,250f))}
             var practiced by remember{mutableStateOf("")}
+            var practiceDrag by remember{mutableStateOf(0f)}
             androidx.compose.material3.AlertDialog(onDismissRequest={dismissWelcome()},title={Text(listOf("Find your kind of style","Make it yours","Swipe. Style. Repeat.")[step],fontFamily=FontFamily.Serif,fontSize=30.sp)},text={
                 Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                     Text("Step ${step+1} of 3",color=accent)
@@ -192,7 +193,14 @@ class MainActivity : ComponentActivity() {
                             Slider(value=chosenBudget,onValueChange={chosenBudget=it},valueRange=25f..250f,steps=44)
                             Text("You can change these anytime.",color=muted)}
                         else->{Text("Practice on a sample jacket")
-                            Surface(color=panel,shape=RoundedCornerShape(16.dp)){Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){SwayIcon("spark",accent,Modifier.size(48.dp));Text("Classic jacket");Text(practiced.ifEmpty{"Choose pass or save"},color=muted)}}
+                            Surface(color=panel,shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth().pointerInput(Unit){
+                                detectHorizontalDragGestures(onDragStart={practiceDrag=0f},onDragCancel={practiceDrag=0f},onDragEnd={if(kotlin.math.abs(practiceDrag)>=size.width*0.65f){practiced=if(practiceDrag>0)"Saved" else "Passed";haptic.performHapticFeedback(HapticFeedbackType.LongPress)};practiceDrag=0f}){change,amount->change.consume();practiceDrag+=amount}
+                            }){Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                                SwayIcon("spark",accent,Modifier.size(48.dp))
+                                Text("Classic jacket")
+                                Text(if(practiceDrag>20f)"♡ SAVE" else if(practiceDrag< -20f)"× PASS" else practiced.ifEmpty{"Swipe this card"},color=accent,fontSize=20.sp)
+                                Text("Practice only · no changes to your collection",color=muted)
+                            }}
                             Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){OutlinedButton(onClick={practiced="Passed"}){Text("× Pass")};Button(onClick={practiced="Saved"}){Text("♡ Save")}}
                             Text("Swipe left to pass, right to save. Try-on is optional.",color=muted)}
                     }
