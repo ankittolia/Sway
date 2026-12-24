@@ -191,7 +191,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     return result
 }
-@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,accountAccess:String?=null,favoriteSync:GuestFavoriteSync=remember{GuestFavoriteSync()},favoriteSyncScope:kotlinx.coroutines.CoroutineScope=rememberCoroutineScope(),onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
+@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,accountAccess:String?=null,favoriteSync:GuestFavoriteSync,favoriteSyncScope:kotlinx.coroutines.CoroutineScope=rememberCoroutineScope(),onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
@@ -731,7 +731,27 @@ private fun guestWriteItem(access:String,id:String,keep:Boolean):Boolean{
     }finally{conn.disconnect()}
 }
 
-internal class GuestFavoriteSync{
+internal class GuestFavoriteSync(private val context:android.content.Context){
+    private val journal=mutableMapOf<String,Boolean>()
+    private val file=android.util.AtomicFile(java.io.File(context.noBackupFilesDir,"favorite-pending-v1.json"))
+    private fun persist():Boolean{
+        val subject=guestSyncSubject(access) ?: return false
+        return try{
+            val data=JSONObject().put("subject",subject).put("items",JSONObject(journal as Map<*,*>)).toString().toByteArray(Charsets.UTF_8)
+            val out=file.startWrite()
+            try{out.write(data);file.finishWrite(out);true}catch(e:Exception){file.failWrite(out);false}
+        }catch(_:Exception){false}
+    }
+    private fun restore(){
+        journal.clear()
+        try{
+            val root=JSONObject(String(file.readFully(),Charsets.UTF_8))
+            if(root.optString("subject")!=guestSyncSubject(access)){file.delete();return}
+            val items=root.getJSONObject("items")
+            items.keys().forEach{id->if(id.length in 1..256 && items.opt(id) is Boolean)journal[id]=items.getBoolean(id)}
+            failed.putAll(journal)
+        }catch(_:Exception){file.delete()}
+    }
     var enabled by mutableStateOf(false)
     var status by mutableStateOf("")
     private var access:String?=null
@@ -748,10 +768,15 @@ internal class GuestFavoriteSync{
         val same=guestSyncSubject(access)?.let{it==guestSyncSubject(next)}==true
         if(same){access=next;return}
         jobs.forEach{it.cancel()};jobs.clear()
-        epoch++;access=next;enabled=false;status="";failed.clear();latest.clear()
+        val previous=access
+        epoch++;access=next;enabled=false;status="";failed.clear();latest.clear();journal.clear()
+        if(previous!=null || next==null)file.delete()
+        if(next!=null)restore()
     }
     fun enqueue(scope:kotlinx.coroutines.CoroutineScope,token:String?,id:String,keep:Boolean){
         if(!enabled||token==null||access!=token)return
+        journal[id]=keep
+        if(!persist()){failed[id]=keep;status="Could not save pending change on device.";return}
         val version=++sequence;val generation=epoch;latest[id]=version
         failed.remove(id)
         jobs.removeAll{it.isCompleted}
@@ -763,7 +788,7 @@ internal class GuestFavoriteSync{
                     if(epoch!=generation||latest[id]!=version)return@launch
                     val current=access ?: return@launch
                     val ok=withContext(Dispatchers.IO){guestWriteItem(current,id,keep)}
-                    if(epoch==generation&&latest[id]==version){latest.remove(id);if(ok)failed.remove(id) else failed[id]=keep;status=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."}
+                    if(epoch==generation&&latest[id]==version){latest.remove(id);if(ok){journal.remove(id);if(!persist()){journal[id]=keep;failed[id]=keep}else failed.remove(id)} else failed[id]=keep;status=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."}
                 }finally{lock.unlock()}
             }catch(e:CancellationException){throw e}catch(_:Exception){if(epoch==generation&&latest[id]==version){latest.remove(id);failed[id]=keep;status="Cloud sync failed. Local change kept."}}
         })

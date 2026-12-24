@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
     var revision by remember { mutableIntStateOf(0) }
     var destination by remember { mutableStateOf("Discover") }
     val accountToken=remember{mutableStateOf<String?>(null)}
-    val favoriteSync=remember{GuestFavoriteSync()}
+    val favoriteSync=remember{GuestFavoriteSync(context.applicationContext)}
     val favoriteSyncScope=rememberCoroutineScope()
     LaunchedEffect(accountToken.value){favoriteSync.reset(accountToken.value)}
     val accountBusy=remember{mutableStateOf(false)}
