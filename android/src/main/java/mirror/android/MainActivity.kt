@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
     val session = remember { Session().apply { restore(prefs.getString("snapshot", "") ?: "") } }
     var revision by remember { mutableIntStateOf(0) }
     var destination by remember { mutableStateOf("Discover") }
+    val accountToken=remember{mutableStateOf<String?>(null)}
     var audience by remember { mutableStateOf(prefs.getString("shopping_audience","All") ?: "All") }
     fun setAudience(value:String){audience=value;prefs.edit().putString("shopping_audience",value).apply()}
     var welcome by remember { mutableStateOf(!prefs.getBoolean("welcome_seen_v1",false)) }
@@ -411,7 +412,7 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Make it yours",fontSize=30.sp,fontFamily=FontFamily.Serif)
-                        SwayEmailAccount()
+                        SwayEmailAccount(accountToken)
                         Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.",style=MaterialTheme.typography.bodyMedium)
                         Text("Shopping preference")
                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Men","Women").forEach{v->FilterChip(selected=audience==v,onClick={setAudience(v)},label={Text(v)})}}
@@ -511,16 +512,17 @@ class MainActivity : ComponentActivity() {
 
 
 
-@Composable private fun SwayEmailAccount(){
+@Composable private fun SwayEmailAccount(accountToken:MutableState<String?>){
     val context=LocalContext.current
     var email by remember{mutableStateOf("")}
     var code by remember{mutableStateOf("")}
     var sent by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
-    var token by remember{mutableStateOf<String?>(null)}
+    var token by accountToken
     var message by remember{mutableStateOf("")}
     val scope=rememberCoroutineScope()
     LaunchedEffect(Unit){
+        if(token!=null)return@LaunchedEffect
         busy=true
         try{
             token=withContext(Dispatchers.IO){

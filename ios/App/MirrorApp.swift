@@ -16,6 +16,7 @@ struct SwayView: View {
     @AppStorage("sway.welcome.seen.v1") private var welcomeSeen = false
     @State private var revision = 0
     @State private var destination = "Discover"
+    @State private var accountToken:String?
     @State private var feed = "For You"
     @State private var category = "All"
     @State private var budget = 150.0
@@ -238,7 +239,7 @@ struct SwayView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 heading("Make it yours")
-                SwayEmailAccount()
+                SwayEmailAccount(token:$accountToken)
                 Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.").font(.subheadline).foregroundStyle(.secondary)
                 Picker("Shopping preference",selection:$audience){ForEach(["All","Men","Women"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
                 Text("01 / Full-body photo").font(.headline)
@@ -345,7 +346,7 @@ private struct SwayEmailAccount: View {
     @State private var code=""
     @State private var sent=false
     @State private var busy=false
-    @State private var token:String?
+    @Binding var token:String?
     @State private var message=""
     @State private var job:Task<Void,Never>?
     var body: some View {
@@ -363,7 +364,7 @@ private struct SwayEmailAccount: View {
                 if sent { Button("Change email or request new code"){sent=false;code="";message=""}.disabled(busy) }
                 if !message.isEmpty {Text(message).font(.caption)}
             }
-        }.task{await restoreSession()}.onDisappear{job?.cancel();job=nil;busy=false;token=nil;code="";sent=false}
+        }.task{await restoreSession()}.onDisappear{job?.cancel();job=nil;busy=false;code="";sent=false}
     }
     private func signOut(){
         guard !busy,let access=token else{return}
