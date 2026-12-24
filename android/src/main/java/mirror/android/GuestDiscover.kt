@@ -228,16 +228,18 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var detail by remember{mutableStateOf<GuestLook?>(null)}
     val photos=remember{mutableStateMapOf<String,ImageBitmap>()};val unavailable=remember{mutableStateMapOf<String,Boolean>()}
     fun load(next:Boolean=false){
-        if(busy || (next&&paging))return
+        if(busy || paging)return
         val dollars=budget.trim().toIntOrNull()
         if(!next&&budget.isNotBlank()&&(dollars==null||dollars !in 1..99999)){status="Enter a valid whole-dollar budget.";return}
         val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to listOf(brand,if(preferredAudience=="All")"" else preferredAudience.lowercase()+" clothing",q.trim()).filter{it.isNotBlank()}.filter{it.isNotBlank()}.joinToString(" ").take(120),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
-        if(!next){selectedTry=null;page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null;scope.launch{gridState.scrollToItem(0)}}
+        if(!next){selectedTry=null}
         else attemptedCursor=page?.cursor
         job?.cancel();val id=++generation;busy=!next;paging=next;status=""
         job=scope.launch{
             try{
                 val loaded=loadGuestPage(params)
+                ensureActive();if(generation!=id)return@launch
+                if(!next){page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null;scope.launch{gridState.scrollToItem(0)}}
                 if(generation!=id)return@launch
                 loaded.looks.forEach{if(retailers.size<80||it.domain in retailers)retailers[it.domain]=it.seller}
                 val previous=page

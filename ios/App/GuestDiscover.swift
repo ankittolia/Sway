@@ -264,7 +264,7 @@ struct GuestDiscover:View {
     private var look:GuestLook? {guard let page,page.looks.indices.contains(index) else{return nil};return page.looks[index]}
     private var photoURLs:[URL] {guard !gridMode,!showSaved,let page else{return []};return Array(page.looks.dropFirst(max(0,index-1)).prefix(index==0 ? 3:4).compactMap(\.image))}
     private func search(next:Bool=false){
-        guard !busy, !(next && paging) else{return}
+        guard !busy, !paging else{return}
         var params:[String:String]
         if next{guard let cursor=page?.cursor else{return};params=applied;params["cursor"]=cursor;attemptedCursor=cursor}
         else{
@@ -272,7 +272,7 @@ struct GuestDiscover:View {
             if !budget.isEmpty && !(dollars.map{(1...99999).contains($0)} ?? false){status="Enter a valid whole-dollar budget.";return}
             let searchText=[brand,preferredAudience=="All" ? "" : preferredAudience.lowercased()+" clothing",guestUTF16Prefix(query.trimmingCharacters(in:.whitespacesAndNewlines),limit:max(0,120-brand.utf16.count-(brand.isEmpty ? 0 : 1)))].filter{!$0.isEmpty}.joined(separator:" ")
             params=["q":guestUTF16Prefix(searchText,limit:120),"category":category,"shop":shop,"size":String(size.prefix(200)),"color":String(color.prefix(200)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
-            page=nil;index=0;photos=[:];unavailable=[];attemptedCursor=nil;gridAnchor=nil
+            
         }
         work?.cancel();generation=UUID();let id=generation;busy = !next;paging=next;status=""
         work=Task{@MainActor in
@@ -280,6 +280,7 @@ struct GuestDiscover:View {
             do{
                 let value=try await guestPage(params:params)
                 guard !Task.isCancelled,generation==id else{return}
+                if !next{page=nil;index=0;photos=[:];unavailable=[];attemptedCursor=nil;gridAnchor=nil}
                 for item in value.looks where retailers.count<80 || retailers[item.domain] != nil {retailers[item.domain]=item.seller}
                 let previous=page
                 var seen=Set<String>()
