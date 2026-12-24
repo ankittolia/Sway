@@ -474,3 +474,14 @@ test('Apple deletion orchestration claims steps and fails closed on ambiguous re
     if(fail){assert.equal(await completeAppleDeletion(input,deps),'assisted');assert.equal(revocations,1);}
   }
 });
+
+test('Apple deletion gateway remains assisted-only without independent enablement or verified subject',async()=>{
+  const id='12345678-1234-1234-1234-123456789abc';
+  const bearer='Bearer a.'+Buffer.from(JSON.stringify({sub:id,session_id:'12345678-1234-1234-1234-123456789abd',amr:[{method:'oauth',timestamp:Math.floor(Date.now()/1000)}]})).toString('base64url')+'.c';
+  const config={...accountEnv,SWAY_ACCOUNT_DELETION_ENABLED:'true',SUPABASE_SERVER_KEY:'server_test',APPLE_CLIENT_ID:'client',APPLE_CLIENT_SECRET:'secret'};
+  for(const enabled of ['false','true']){
+    let calls=0;
+    const r=await createWorker(async()=>{calls++;return Response.json({id,is_anonymous:false,last_sign_in_at:new Date().toISOString(),identities:[{provider:'apple'}]});}).fetch(accountRequest('delete',{confirm:'DELETE',apple_code:'code'},bearer),{...config,SWAY_APPLE_DELETION_ENABLED:enabled});
+    assert.equal(r.status,409);assert.equal(calls,1);
+  }
+});

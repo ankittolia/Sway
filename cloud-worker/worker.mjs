@@ -1,3 +1,6 @@
+import {completeAppleDeletion} from './apple-deletion.mjs';
+import {deletionRecovery} from './deletion-recovery.mjs';
+import {revokeAppleAuthorization} from './apple-revocation.mjs';
 import {createCatalog,catalogConfigured,guestCatalogConfigured,profile} from './catalog.mjs';
 import {catalogPreview} from './catalog-preview.mjs';
 import {approvedGarments} from './approved-garments.mjs';
@@ -169,8 +172,8 @@ async function accountDelete(request,env,fetcher){
     if(!client.success||!edge.success)return json(429,{error:'Please wait before trying again'});
     if(request.headers.get('Content-Type')?.split(';')[0]!=='application/json')return json(415,{error:'Expected JSON'});
     let input;
-    try{input=JSON.parse(await boundedText(request,1024));}catch{return json(400,{error:'Invalid request'});}
-    if(input?.confirm!=='DELETE'||Object.keys(input).length!==1)return json(400,{error:'Explicit confirmation required'});
+    try{input=JSON.parse(await boundedText(request,8192));}catch{return json(400,{error:'Invalid request'});}
+    if(input?.confirm!=='DELETE'||Object.keys(input).some(k=>!['confirm','apple_code'].includes(k)))return json(400,{error:'Explicit confirmation required'});
     const res=await fetcher(new URL('/auth/v1/user',base),{redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:auth,apikey:env.SUPABASE_PUBLIC_KEY}});
     if(!res.ok){await res.body?.cancel();return json(res.status===401||res.status===403?401:503,{error:'Account session unavailable'});}
     const user=JSON.parse(await boundedText(res,64000));
@@ -191,7 +194,26 @@ async function accountDelete(request,env,fetcher){
     const fresh=Array.isArray(claims?.amr)&&claims.amr.some(entry=>
       ['otp','oauth'].includes(entry?.method)&&Number.isInteger(entry.timestamp)&&entry.timestamp<=now&&entry.timestamp>=now-300);
     if(claims?.sub!==user.id||typeof claims.session_id!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claims.session_id)||!fresh)return json(403,{error:'Sign in again before deleting your account'});
-    // Fail closed until Apple token revocation is implemented.
+    const apple=user.identities?.filter?.(i=>i?.provider==='apple');
+    if(Array.isArray(apple)&&apple.length){
+      if(env.SWAY_APPLE_DELETION_ENABLED!=='true'||!env.APPLE_CLIENT_ID||!env.APPLE_CLIENT_SECRET||apple.length!==1||user.identities.some(i=>!['apple','email','google'].includes(i?.provider)))return json(409,{error:'Account requires assisted deletion'});
+      const subject=apple[0]?.identity_data?.sub;
+      if(typeof subject!=='string'||!subject||subject.length>255)return json(409,{error:'Account requires assisted deletion'});
+      if(input.apple_code!==undefined&&(typeof input.apple_code!=='string'||!input.apple_code||input.apple_code.length>4096))return json(400,{error:'Invalid authorization code'});
+      const key=env.SUPABASE_SERVER_KEY;
+      const result=await completeAppleDeletion({userId:user.id,expectedSubject:subject,code:input.apple_code},{
+        recover:(id,action)=>deletionRecovery(id,action,env,fetcher),
+        revoke:({code,expectedSubject})=>revokeAppleAuthorization({code,expectedSubject,clientId:env.APPLE_CLIENT_ID,clientSecret:env.APPLE_CLIENT_SECRET},fetcher),
+        remove:async(id)=>{
+          const response=await fetcher(new URL('/auth/v1/admin/users/'+id,base),{method:'DELETE',redirect:'error',signal:AbortSignal.timeout(10000),headers:{apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})}});
+          await response.body?.cancel();
+          if(!response.ok)throw new Error('Deletion unconfirmed');
+        }
+      });
+      return result==='deleted'?json(200,{status:'deleted'}):result==='reauth_required'?json(403,{error:'Apple authorization required'}):json(409,{error:'Account requires assisted deletion'});
+    }
+    if(Object.keys(input).length!==1)return json(400,{error:'Invalid request'});
+    // Other unsupported identities remain assisted-only.
     if(!Array.isArray(user.identities)||!user.identities.length||user.identities.some(i=>!['email','google'].includes(i?.provider)))return json(409,{error:'Account requires assisted deletion'});
     const key=env.SUPABASE_SERVER_KEY;
     const deleted=await fetcher(new URL('/auth/v1/admin/users/'+user.id,base),{method:'DELETE',redirect:'error',signal:AbortSignal.timeout(10000),headers:{apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})}});
