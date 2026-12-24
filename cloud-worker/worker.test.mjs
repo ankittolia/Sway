@@ -408,13 +408,13 @@ test('deletion requires recent authentication claims for the verified user sessi
 test('Apple revocation exchanges code and revokes refresh token without redirects',async()=>{
   const {revokeAppleAuthorization}=await import('./apple-revocation.mjs');
   let calls=0;
-  await revokeAppleAuthorization({code:'test-code',clientId:'test-client',clientSecret:'test-secret'},async(url,init)=>{
+  await revokeAppleAuthorization({code:'test-code',clientId:'test-client',clientSecret:'test-secret',expectedSubject:'test-subject'},async(url,init)=>{
     calls++;assert.equal(init.redirect,'error');assert.equal(init.method,'POST');
     assert.equal(init.body.get('client_id'),'test-client');
     if(calls===1){
       assert.equal(url,'https://appleid.apple.com/auth/token');
       assert.equal(init.body.get('code'),'test-code');
-      return Response.json({refresh_token:'test-refresh'});
+      return Response.json({refresh_token:'test-refresh',id_token:'a.'+Buffer.from(JSON.stringify({iss:'https://appleid.apple.com',aud:'test-client',sub:'test-subject',exp:Math.floor(Date.now()/1000)+300})).toString('base64url')+'.c'});
     }
     assert.equal(url,'https://appleid.apple.com/auth/revoke');
     assert.equal(init.body.get('token'),'test-refresh');
@@ -422,5 +422,18 @@ test('Apple revocation exchanges code and revokes refresh token without redirect
     return new Response(null,{status:200});
   });
   assert.equal(calls,2);
-  await assert.rejects(revokeAppleAuthorization({code:'test-code',clientId:'test-client',clientSecret:'test-secret'},async()=>new Response(null,{status:400})));
+  await assert.rejects(revokeAppleAuthorization({code:'test-code',clientId:'test-client',clientSecret:'test-secret',expectedSubject:'test-subject'},async()=>new Response(null,{status:400})));
+});
+
+test('Apple revocation refuses mismatched subject, audience or expired identity',async()=>{
+  const {revokeAppleAuthorization}=await import('./apple-revocation.mjs');
+  const valid={iss:'https://appleid.apple.com',aud:'test-client',sub:'test-subject',exp:Math.floor(Date.now()/1000)+300};
+  for(const claims of [{...valid,sub:'other'},{...valid,aud:'other'},{...valid,iss:'other'},{...valid,exp:0}]){
+    let calls=0;
+    await assert.rejects(revokeAppleAuthorization({code:'test-code',clientId:'test-client',clientSecret:'test-secret',expectedSubject:'test-subject'},async()=>{
+      calls++;
+      return Response.json({refresh_token:'test-refresh',id_token:'a.'+Buffer.from(JSON.stringify(claims)).toString('base64url')+'.c'});
+    }));
+    assert.equal(calls,1);
+  }
 });
