@@ -83,7 +83,7 @@ struct SwayView: View {
         }
         #endif
         .sheet(isPresented:Binding(get:{!welcomeSeen},set:{if !$0{welcomeSeen=true}})){
-            SwayWelcome(initialCategory:category,initialBudget:budget,onSkip:{welcomeSeen=true},onFinish:{c,b in category=c;budget=b;session.updateCategory(value:c);session.updateBudget(cents:Int32(b*100));refresh();welcomeSeen=true})
+            SwayWelcome(initialCategory:category,initialBudget:budget,onSkip:{welcomeSeen=true},onFinish:{c,b,styles in let tags=Set(styles.flatMap{style -> [String] in switch style{case "Casual":return ["tee","denim","cotton"];case "Streetwear":return ["oversized","hoodie","graphic"];case "Classic":return ["classic","shirt","wool"];default:return ["black","white","beige"]}});if !tags.isEmpty{let old=UserDefaults.standard.stringArray(forKey:"discover_style_v1") ?? [];UserDefaults.standard.set(Array((["1|"+tags.sorted().joined(separator:",")]+old).suffix(200)),forKey:"discover_style_v1")};category=c;budget=b;session.updateCategory(value:c);session.updateBudget(cents:Int32(b*100));refresh();welcomeSeen=true})
                 .presentationDetents([.large]).tint(accent)
         }
         .sheet(isPresented:$filters) {
@@ -291,9 +291,10 @@ private struct SwayWelcome:View {
     @State private var chosen:String
     @State private var budget:Double
     @State private var practiced=""
+    @State private var styles:Set<String>=[]
     let onSkip:()->Void
-    let onFinish:(String,Double)->Void
-    init(initialCategory:String,initialBudget:Double,onSkip:@escaping ()->Void,onFinish:@escaping (String,Double)->Void){
+    let onFinish:(String,Double,Set<String>)->Void
+    init(initialCategory:String,initialBudget:Double,onSkip:@escaping ()->Void,onFinish:@escaping (String,Double,Set<String>)->Void){
         _chosen=State(initialValue:initialCategory);_budget=State(initialValue:min(250,max(25,initialBudget)));self.onSkip=onSkip;self.onFinish=onFinish
     }
     var body:some View{
@@ -310,6 +311,10 @@ private struct SwayWelcome:View {
                 }else if step==1{
                     Text("What would you like to explore?")
                     ForEach(["All","Jackets","Shirts","Pants"],id:\.self){c in Button{chosen=c}label:{HStack{Text(c);Spacer();if chosen==c{Image(systemName:"checkmark.circle.fill")}}}.buttonStyle(.bordered)}
+                    Text("Choose styles you like (optional)")
+                    LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())]){
+                        ForEach(["Casual","Streetwear","Classic","Minimal"],id:\.self){style in Button{if styles.contains(style){styles.remove(style)}else{styles.insert(style)}}label:{Label(style,systemImage:styles.contains(style) ? "checkmark.circle.fill":"circle")}.buttonStyle(.bordered)}
+                    }
                     Text("Preferred budget: $"+String(Int(budget)))
                     Slider(value:$budget,in:25...250,step:5)
                     Text("You can change these anytime.").foregroundStyle(.secondary)
@@ -319,7 +324,7 @@ private struct SwayWelcome:View {
                     HStack{Button("× Pass"){practiced="Passed"}.buttonStyle(.bordered);Spacer();Button("♡ Save"){practiced="Saved"}.buttonStyle(.borderedProminent)}
                     Text("Swipe left to pass, right to save. Try-on is optional.").foregroundStyle(.secondary)
                 }
-                Button(step==2 ? "Explore my style":"Continue"){if step<2{step+=1}else{onFinish(chosen,budget)}}.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
+                Button(step==2 ? "Explore my style":"Continue"){if step<2{step+=1}else{onFinish(chosen,budget,styles)}}.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
             }.padding(28)
         }
     }
