@@ -266,7 +266,25 @@ async function accountCollection(request,env,fetcher){
     const key=env.SUPABASE_SERVER_KEY;
     const headers={apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{}),'Content-Type':'application/json'};
     const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
-    const item=new URL(request.url).searchParams.get('item');
+    const params=new URL(request.url).searchParams;
+    if(new URL(request.url).pathname==='/v1/account/collection'){
+      const after=params.get('after');
+      if(after!==null&&(!after||after.length>256||/[\x00-\x1f\x7f]/.test(after)))return json(400,{error:'Invalid cursor'});
+      const url=new URL('/rest/v1/sway_saved_items',base);
+      url.searchParams.set('user_id','eq.'+id);
+      url.searchParams.set('saved','eq.true');
+      url.searchParams.set('select','item_id,revision');
+      url.searchParams.set('order','item_id.asc');
+      url.searchParams.set('limit','101');
+      if(after!==null)url.searchParams.set('item_id','gt.'+after);
+      const res=await fetcher(url,{headers,redirect:'error',signal:AbortSignal.timeout(10000)});
+      if(!res.ok){await res.body?.cancel();return json(503,{error:'Cloud collection unavailable'});}
+      const rows=JSON.parse(await boundedText(res,200000));
+      if(!Array.isArray(rows)||rows.length>101||rows.some(r=>typeof r.item_id!=='string'||!r.item_id||r.item_id.length>256||!Number.isInteger(r.revision)||r.revision<1))return json(503,{error:'Cloud collection unavailable'});
+      const items=rows.slice(0,100).map(r=>({id:r.item_id,revision:r.revision}));
+      return json(200,{items,next_cursor:rows.length>100?items[99].id:null});
+    }
+    const item=params.get('item');
     if(typeof item!=='string'||!item||item.length>256||/[\x00-\x1f\x7f]/.test(item))return json(400,{error:'Invalid item'});
     let url,init={headers,redirect:'error',signal:AbortSignal.timeout(10000)};
     if(request.method==='GET'){
@@ -367,6 +385,7 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher,
   if(request.method==='POST'&&path==='/v1/account/apple')return accountSocial(request,env,fetcher,'apple');
   if(request.method==='POST'&&path==='/v1/account/refresh')return accountLifecycle(request,env,fetcher,false);
   if(request.method==='POST'&&path==='/v1/account/logout')return accountLifecycle(request,env,fetcher,true);
+  if(path==='/v1/account/collection'&&request.method==='GET')return accountCollection(request,env,fetcher);
   if(path==='/v1/account/collection/item'&&['GET','PUT'].includes(request.method))return accountCollection(request,env,fetcher);
   if(path==='/v1/account/preferences'&&['GET','PUT'].includes(request.method))return accountPreferences(request,env,fetcher);
   if(path==='/v1/account/session'&&request.method==='GET')return accountSession(request,env,fetcher);
