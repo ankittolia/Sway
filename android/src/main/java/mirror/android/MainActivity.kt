@@ -627,14 +627,20 @@ class MainActivity : ComponentActivity() {
                                 conn.setRequestProperty("Authorization","Bearer "+access)
                                 conn.setRequestProperty("Content-Type","application/json")
                                 conn.outputStream.use{it.write(org.json.JSONObject().put("confirm","DELETE").toString().toByteArray(Charsets.UTF_8))}
-                                if(conn.responseCode!=200)throw IllegalStateException()
+                                when(conn.responseCode){
+                                    403->throw SecurityException("reauth")
+                                    409->throw UnsupportedOperationException("assisted")
+                                    429->throw IllegalStateException("rate")
+                                    200->Unit
+                                    else->throw IllegalStateException("unknown")
+                                }
                                 require(org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).optString("status")=="deleted")
                             }finally{conn.disconnect()}
                         }
                         token=null;sent=false;email="";code=""
                         withContext(Dispatchers.IO){SwayCredentialVault.clear(context)}
                         message="Account deleted."
-                    }catch(e:CancellationException){throw e}catch(e:Exception){message="Deletion or local cleanup could not be confirmed. Please contact support."}finally{busy=false}
+                    }catch(e:CancellationException){throw e}catch(e:SecurityException){message="Sign out, sign in again to the same account, then retry deletion within five minutes."}catch(e:UnsupportedOperationException){message="This account requires assisted deletion. Please contact support."}catch(e:Exception){message=if(e.message=="rate")"Please wait before retrying deletion." else "Deletion or local cleanup could not be confirmed. Please contact support."}finally{busy=false}
                 }
             }){Text("Delete permanently",color=MaterialTheme.colorScheme.error)}})
         }
