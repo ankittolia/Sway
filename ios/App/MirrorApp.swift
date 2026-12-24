@@ -1,11 +1,13 @@
 import SwiftUI
 import Security
+import CryptoKit
+import GoogleSignIn
 import PhotosUI
 import UIKit
 import MirrorShared
 
 @main struct MirrorApp: App {
-    var body: some Scene { WindowGroup { SwayView() } }
+    var body: some Scene { WindowGroup { SwayView().onOpenURL { url in _ = GIDSignIn.sharedInstance.handle(url) } } }
 }
 
 struct SwayView: View {
@@ -383,6 +385,7 @@ private struct SwayEmailAccount: View {
                 Button("Clear this device only"){do{try SwayCredentialVault.clear();token=nil;sent=false;email="";code="";message=""}catch{message="Unable to clear session."}}.disabled(busy)
                 if !message.isEmpty {Text(message).font(.caption)}
             } else {
+                if googleConfigured && !sent { Button("Continue with Google"){googleSignIn()}.buttonStyle(.bordered).disabled(busy) }
                 TextField("Email address",text:$email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(sent || busy)
                 if sent { TextField("Verification code",text:$code).textContentType(.oneTimeCode).keyboardType(.numberPad).textFieldStyle(.roundedBorder).disabled(busy) }
                 Button(busy ? "Please wait…":(sent ? "Verify code":"Continue with email")){submit()}.buttonStyle(.borderedProminent).disabled(busy || !email.contains("@") || (sent && code.range(of:"^[0-9]{6}$",options:.regularExpression)==nil))
@@ -390,6 +393,47 @@ private struct SwayEmailAccount: View {
                 if !message.isEmpty {Text(message).font(.caption)}
             }
         }.onDisappear{code="";sent=false}
+    }
+    private var googleConfigured:Bool {
+        guard let client=Bundle.main.object(forInfoDictionaryKey:"GIDClientID") as? String,
+              let server=Bundle.main.object(forInfoDictionaryKey:"GIDServerClientID") as? String,
+              let types=Bundle.main.object(forInfoDictionaryKey:"CFBundleURLTypes") as? [[String:Any]] else{return false}
+        let reversed=client.split(separator:".").reversed().joined(separator:".")
+        return client.hasSuffix(".apps.googleusercontent.com") && server.hasSuffix(".apps.googleusercontent.com") && types.contains{($0["CFBundleURLSchemes"] as? [String])?.contains(reversed)==true}
+    }
+    private func googleSignIn(){
+        guard !busy,googleConfigured,
+              let scene=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first(where:{$0.activationState == .foregroundActive}),
+              let root=scene.windows.first(where:{$0.isKeyWindow})?.rootViewController else{return}
+        var presenter=root
+        while let next=presenter.presentedViewController{presenter=next}
+        var bytes=[UInt8](repeating:0,count:32)
+        guard SecRandomCopyBytes(kSecRandomDefault,bytes.count,&bytes)==errSecSuccess else{message="Unable to start sign-in.";return}
+        let nonce=Data(bytes).base64EncodedString().replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_").replacingOccurrences(of:"=",with:"")
+        let hashed=SHA256.hash(data:Data(nonce.utf8)).map{String(format:"%02x",$0)}.joined()
+        busy=true;message=""
+        job=Task { @MainActor in
+            defer{busy=false}
+            let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
+            defer{session.finishTasksAndInvalidate()}
+            do{
+                let result=try await GIDSignIn.sharedInstance.signIn(withPresenting:presenter,hint:nil,additionalScopes:nil,nonce:hashed)
+                guard let idToken=result.user.idToken?.tokenString else{throw URLError(.userAuthenticationRequired)}
+                var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/google")!)
+                request.httpMethod="POST";request.timeoutInterval=15
+                request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                request.httpBody=try JSONSerialization.data(withJSONObject:["id_token":idToken,"nonce":nonce])
+                let (data,response)=try await session.data(for:request)
+                try Task.checkCancellation()
+                guard (response as? HTTPURLResponse)?.statusCode==200,
+                      let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                      let access=object["access_token"] as? String,!access.isEmpty,
+                      let refresh=object["refresh_token"] as? String else{throw URLError(.badServerResponse)}
+                try SwayCredentialVault.save(refresh)
+                token=access;sent=false;email="";code=""
+            }catch{if !Task.isCancelled{message="Google sign-in could not be completed. Continue with email or try again."}}
+            GIDSignIn.sharedInstance.signOut()
+        }
     }
     private func signOut(){
         guard !busy,let access=token else{return}
