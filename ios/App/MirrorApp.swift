@@ -17,6 +17,8 @@ struct SwayView: View {
     @State private var revision = 0
     @State private var destination = "Discover"
     @State private var accountToken:String?
+    @State private var accountBusy=false
+    @State private var accountMessage=""
     @State private var feed = "For You"
     @State private var category = "All"
     @State private var budget = 150.0
@@ -69,6 +71,7 @@ struct SwayView: View {
             }
         }.padding(.top,8).background(bg.ignoresSafeArea()).tint(accent).preferredColorScheme(light ? .light : .dark)
         .task { session.restore(value:snapshot); syncControls(); revision += 1 }
+        .task { await restoreSession() }
         .task(id:photo) {
             preview=nil; photoError=false
             guard let photo else { return }
@@ -97,6 +100,23 @@ struct SwayView: View {
                 Button("Done") { filters=false }.buttonStyle(.borderedProminent)
             }.padding(24).presentationDetents([.medium]).preferredColorScheme(light ? .light : .dark)
         }
+    }
+    @MainActor private func restoreSession() async {
+        guard !accountBusy,!swayAccessFresh(accountToken) else{return}
+        accountToken=nil
+        accountBusy=true;defer{accountBusy=false}
+        do{
+            guard let refresh=try SwayCredentialVault.read() else{return}
+            let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
+            defer{session.finishTasksAndInvalidate()}
+            var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/refresh")!)
+            request.httpMethod="POST";request.timeoutInterval=15;request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.httpBody=try JSONSerialization.data(withJSONObject:["refresh_token":refresh])
+            let (data,response)=try await session.data(for:request)
+            if (response as? HTTPURLResponse)?.statusCode==401{try SwayCredentialVault.clear();return}
+            guard (response as? HTTPURLResponse)?.statusCode==200,let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],let next=object["refresh_token"] as? String,let access=object["access_token"] as? String else{throw URLError(.badServerResponse)}
+            try SwayCredentialVault.save(next);try Task.checkCancellation();accountToken=access
+        }catch{if !Task.isCancelled{accountMessage="Session could not be restored. Reopen Profile to retry."}}
     }
     @ViewBuilder private func tabContent(_ name:String) -> some View {
         Group {
@@ -239,7 +259,7 @@ struct SwayView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 heading("Make it yours")
-                SwayEmailAccount(token:$accountToken)
+                SwayEmailAccount(busy:$accountBusy,token:$accountToken,message:$accountMessage)
                 Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.").font(.subheadline).foregroundStyle(.secondary)
                 Picker("Shopping preference",selection:$audience){ForEach(["All","Men","Women"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
                 Text("01 / Full-body photo").font(.headline)
@@ -345,9 +365,9 @@ private struct SwayEmailAccount: View {
     @State private var email=""
     @State private var code=""
     @State private var sent=false
-    @State private var busy=false
+    @Binding var busy:Bool
     @Binding var token:String?
-    @State private var message=""
+    @Binding var message:String
     @State private var job:Task<Void,Never>?
     var body: some View {
         VStack(alignment:.leading,spacing:10){
@@ -364,7 +384,7 @@ private struct SwayEmailAccount: View {
                 if sent { Button("Change email or request new code"){sent=false;code="";message=""}.disabled(busy) }
                 if !message.isEmpty {Text(message).font(.caption)}
             }
-        }.task{await restoreSession()}.onDisappear{job?.cancel();job=nil;busy=false;code="";sent=false}
+        }.onDisappear{code="";sent=false}
     }
     private func signOut(){
         guard !busy,let access=token else{return}
@@ -383,23 +403,6 @@ private struct SwayEmailAccount: View {
                 token=nil;sent=false;email="";code=""
             }catch{if !Task.isCancelled{message="Sign-out could not be confirmed. Try again or clear this device."}}
         }
-    }
-    @MainActor private func restoreSession() async {
-        guard !busy,!swayAccessFresh(token) else{return}
-        token=nil
-        busy=true;defer{busy=false}
-        do{
-            guard let refresh=try SwayCredentialVault.read() else{return}
-            let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
-            defer{session.finishTasksAndInvalidate()}
-            var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/refresh")!)
-            request.httpMethod="POST";request.timeoutInterval=15;request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-            request.httpBody=try JSONSerialization.data(withJSONObject:["refresh_token":refresh])
-            let (data,response)=try await session.data(for:request)
-            if (response as? HTTPURLResponse)?.statusCode==401{try SwayCredentialVault.clear();return}
-            guard (response as? HTTPURLResponse)?.statusCode==200,let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],let next=object["refresh_token"] as? String,let access=object["access_token"] as? String else{throw URLError(.badServerResponse)}
-            try SwayCredentialVault.save(next);try Task.checkCancellation();token=access
-        }catch{if !Task.isCancelled{message="Session could not be restored. Reopen Profile to retry."}}
     }
     private func submit(){
         guard !busy else{return}
