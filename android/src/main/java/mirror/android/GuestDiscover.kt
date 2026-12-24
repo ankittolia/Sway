@@ -595,12 +595,13 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 Text("I have permission to use this sample and agree to send it to the cloud AI provider for an appearance preview.")
             }
             Button(enabled=person!=null&&consent&&!busy&&!loading&&result==null,onClick={
+                if(busy || loading || !consent || result!=null)return@Button
                 val original=person?:return@Button
                 val id=item.tryId?:return@Button
                 busy=true;consent=false;message=null
                 renderJob=scope.launch{
                     try{val token=getOrEnrollBetaSession(context);val rendered=generateCatalogTryOn(original,token,id);ensureActive();comparison="After";expanded=false;result=rendered}
-                    catch(e:CancellationException){throw e}catch(e:Exception){message=(e as? IllegalStateException)?.message?:"Preview unavailable. Try again later."}
+                    catch(e:CancellationException){throw e}catch(e:Exception){ensureActive();message=((e as? IllegalStateException)?.message?:"Preview unavailable.")+" Your photo is still here. Confirm consent to retry."}
                     finally{busy=false}
                 }
             },modifier=Modifier.fillMaxWidth()){Text("Create preview")}
