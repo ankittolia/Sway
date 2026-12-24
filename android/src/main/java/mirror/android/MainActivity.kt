@@ -544,6 +544,7 @@ class MainActivity : ComponentActivity() {
     var email by remember{mutableStateOf("")}
     var code by remember{mutableStateOf("")}
     var sent by remember{mutableStateOf(false)}
+    var confirmDeletion by remember{mutableStateOf(false)}
     var busy by accountBusy
     var token by accountToken
     var message by accountMessage
@@ -609,6 +610,34 @@ class MainActivity : ComponentActivity() {
     Text(if(token==null)"Account · Guest" else "Account · Signed in",fontWeight=FontWeight.Bold)
     if(token!=null){
         Text("Cloud sync is not connected.")
+        if(BuildConfig.ACCOUNT_DELETION_ENABLED){
+            TextButton(enabled=!busy,onClick={confirmDeletion=true}){Text("Delete account",color=MaterialTheme.colorScheme.error)}
+            if(confirmDeletion)AlertDialog(onDismissRequest={confirmDeletion=false},title={Text("Permanently delete account?")},text={Text("Your account will be deleted. Local shopping preferences remain on this device. This cannot be undone.")},dismissButton={TextButton(onClick={confirmDeletion=false}){Text("Cancel")}},confirmButton={TextButton(onClick={
+                confirmDeletion=false
+                val access=token ?: return@TextButton
+                if(busy)return@TextButton
+                busy=true;message=""
+                scope.launch{
+                    try{
+                        withContext(Dispatchers.IO){
+                            val conn=java.net.URL("https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/delete").openConnection() as java.net.HttpURLConnection
+                            try{
+                                conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000
+                                conn.requestMethod="POST";conn.doOutput=true
+                                conn.setRequestProperty("Authorization","Bearer "+access)
+                                conn.setRequestProperty("Content-Type","application/json")
+                                conn.outputStream.use{it.write(org.json.JSONObject().put("confirm","DELETE").toString().toByteArray(Charsets.UTF_8))}
+                                if(conn.responseCode!=200)throw IllegalStateException()
+                                require(org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).optString("status")=="deleted")
+                            }finally{conn.disconnect()}
+                        }
+                        token=null;sent=false;email="";code=""
+                        withContext(Dispatchers.IO){SwayCredentialVault.clear(context)}
+                        message="Account deleted."
+                    }catch(e:CancellationException){throw e}catch(e:Exception){message="Deletion or local cleanup could not be confirmed. Please contact support."}finally{busy=false}
+                }
+            }){Text("Delete permanently",color=MaterialTheme.colorScheme.error)}})
+        }
         TextButton(enabled=!busy,onClick={
             val access=token ?: return@TextButton
             busy=true;message=""

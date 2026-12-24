@@ -5,7 +5,7 @@ android {
  buildFeatures { compose = true; buildConfig = true }
  val googleClientId = providers.gradleProperty("swayGoogleWebClientId").orElse("").get()
  require(googleClientId.isEmpty() || googleClientId.matches(Regex("[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com")))
- defaultConfig { buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleClientId\"") }
+ defaultConfig { buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleClientId\""); buildConfigField("boolean", "ACCOUNT_DELETION_ENABLED", providers.gradleProperty("swayAccountDeletionEnabled").orElse("false").get().toBoolean().toString()) }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 kotlin { jvmToolchain(17) }
