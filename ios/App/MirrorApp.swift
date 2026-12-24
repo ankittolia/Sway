@@ -237,7 +237,7 @@ struct SwayView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 heading("Make it yours")
-                Text("Account · Guest").font(.headline)
+                SwayEmailAccount()
                 Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.").font(.subheadline).foregroundStyle(.secondary)
                 Picker("Shopping preference",selection:$audience){ForEach(["All","Men","Women"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
                 Text("01 / Full-body photo").font(.headline)
@@ -332,6 +332,59 @@ private struct SwayWelcome:View {
                 }
                 Button(step==2 ? "Explore my style":"Continue"){if step<2{step+=1}else{onFinish(chosen,budget)}}.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
             }.padding(28)
+        }
+    }
+}
+
+private final class SwayAccountNoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+private struct SwayEmailAccount: View {
+    @State private var email=""
+    @State private var code=""
+    @State private var sent=false
+    @State private var busy=false
+    @State private var token:String?
+    @State private var message=""
+    @State private var job:Task<Void,Never>?
+    var body: some View {
+        VStack(alignment:.leading,spacing:10){
+            Text(token == nil ? "Account · Guest":"Account · Signed in").font(.headline)
+            if token != nil {
+                Text("Session is temporary. Cloud sync is not connected.").font(.caption)
+                Button("Clear local session"){token=nil;sent=false;email="";code=""}
+            } else {
+                TextField("Email address",text:$email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(sent || busy)
+                if sent { TextField("Verification code",text:$code).textContentType(.oneTimeCode).keyboardType(.numberPad).textFieldStyle(.roundedBorder).disabled(busy) }
+                Button(busy ? "Please wait…":(sent ? "Verify code":"Continue with email")){submit()}.buttonStyle(.borderedProminent).disabled(busy || !email.contains("@") || (sent && code.range(of:"^[0-9]{6}$",options:.regularExpression)==nil))
+                if sent { Button("Change email or request new code"){sent=false;code="";message=""}.disabled(busy) }
+                if !message.isEmpty {Text(message).font(.caption)}
+            }
+        }.onDisappear{job?.cancel();job=nil;busy=false;token=nil;code="";sent=false}
+    }
+    private func submit(){
+        guard !busy else{return}
+        busy=true;message=""
+        let verify=sent
+        var payload=["email":email.trimmingCharacters(in:.whitespacesAndNewlines)]
+        if verify{payload["code"]=code}
+        job=Task { @MainActor in
+            defer{if !Task.isCancelled{busy=false}}
+            let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
+            defer{session.finishTasksAndInvalidate()}
+            do{
+                let endpoint=verify ? "verify":"start"
+                var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/email/"+endpoint)!)
+                request.httpMethod="POST";request.timeoutInterval=15;request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                request.httpBody=try JSONSerialization.data(withJSONObject:payload)
+                let (data,response)=try await session.data(for:request)
+                try Task.checkCancellation()
+                guard (response as? HTTPURLResponse)?.statusCode==200 else{throw URLError(.badServerResponse)}
+                if verify{
+                    guard let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],let value=object["access_token"] as? String,!value.isEmpty else{throw URLError(.cannotParseResponse)}
+                    token=value;code=""
+                }else{sent=true}
+            }catch{if !Task.isCancelled{message="Unable to complete sign-in. Please try again later."}}
         }
     }
 }
