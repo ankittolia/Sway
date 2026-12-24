@@ -198,7 +198,9 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     val brands=remember{mutableStateListOf("Adidas","Abercrombie & Fitch","American Eagle","ASOS","Banana Republic","Calvin Klein","Carhartt","COS","Diesel","Everlane","Fossil","Gap","Guess","H&M","Hugo Boss","J.Crew","Levi’s","Lululemon","Mango","Michael Kors","Nike","Old Navy","Patagonia","Polo Ralph Lauren","Puma","Reebok","Tommy Hilfiger","Uniqlo","Urban Outfitters","Versace","Zara")}
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
     var filters by remember{mutableStateOf(false)};var localSaved by remember{mutableStateOf(false)}
-    var cloudIds by remember(accountAccess){mutableStateOf<Set<String>>(emptySet())}
+    val latestAccess by rememberUpdatedState(accountAccess)
+    var cloudJob by remember{mutableStateOf<Job?>(null)}
+    LaunchedEffect(accountAccess){cloudJob?.cancel()}
     var cloudStatus by remember(accountAccess){mutableStateOf("")}
     var cloudBusy by remember(accountAccess){mutableStateOf(false)}
     val showSaved=collectionOnly||localSaved
@@ -323,13 +325,16 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(showSaved && accountAccess!=null){
             TextButton(enabled=!cloudBusy,onClick={
-                scope.launch{
+                val access=accountAccess
+                cloudJob=scope.launch{
                     cloudBusy=true
                     try{
-                        val ids=withContext(Dispatchers.IO){guestCloudIds(accountAccess)}
-                        cloudIds=ids
+                        val ids=withContext(Dispatchers.IO){guestCloudIds(access)}
+                        ensureActive()
+                        if(latestAccess!=access)return@launch
                         page?.looks.orEmpty().filter{it.id in ids && !it.metadataExpired(System.currentTimeMillis())}.forEach{saved[it.id]=it}
-                        cloudStatus="Cloud identifiers loaded. Matching live listings restored."
+                        val matched=page?.looks.orEmpty().count{it.id in ids && !it.metadataExpired(System.currentTimeMillis())}
+                        cloudStatus="$matched of ${ids.size} cloud favorites matched current listings. Other items are not restored yet."
                     }catch(e:CancellationException){throw e}catch(_:Exception){cloudStatus="Cloud collection unavailable. Local looks unchanged."}finally{cloudBusy=false}
                 }
             }){Text("Restore cloud collection")}
@@ -675,7 +680,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
 }
 
 private fun guestCloudIds(access:String):Set<String>{
-    val ids=mutableSetOf<String>();var cursor:String?=null
+    val ids=mutableSetOf<String>();val cursors=mutableSetOf<String>();var cursor:String?=null
     do{
         val url=URL(guestOrigin+"/v1/account/collection"+(cursor?.let{"?"+guestQuery(mapOf("after" to it))}?:""))
         val conn=url.openConnection() as HttpURLConnection
@@ -687,7 +692,7 @@ private fun guestCloudIds(access:String):Set<String>{
             val root=JSONObject(String(bytes,Charsets.UTF_8));val rows=root.getJSONArray("items")
             for(i in 0 until rows.length())ids.add(rows.getJSONObject(i).getString("id"))
             val next=if(root.isNull("next_cursor"))null else root.getString("next_cursor")
-            check(next==null||next!=cursor);cursor=next
+            check(next==null||cursors.add(next));cursor=next
         }finally{conn.disconnect()}
     }while(cursor!=null)
     return ids
