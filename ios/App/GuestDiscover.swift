@@ -204,7 +204,7 @@ struct GuestDiscover:View {
     var preferredAudience:String="All"
     var preferredCategory:String="All"
     var preferredBudgetCents:Int=15000
-    init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
+    init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,accountAccess:String?=nil,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.accountAccess=accountAccess;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
     @State private var query=""
     @State private var photoRetry=0
     @State private var swipeAddedSaves:[String:Bool]=[:]
@@ -248,6 +248,10 @@ struct GuestDiscover:View {
     @Binding var saved:[String:GuestLook]
     @Binding var samplePhoto:Data?
     let collectionOnly:Bool
+    let accountAccess:String?
+    @State private var cloudIds=Set<String>()
+    @State private var cloudStatus=""
+    @State private var cloudBusy=false
     let onExplore:()->Void
     @State private var localSaved=false
     private var showSaved:Bool{collectionOnly || localSaved}
@@ -318,6 +322,22 @@ struct GuestDiscover:View {
         GeometryReader{viewport in
         ScrollView{
             VStack(alignment:.leading,spacing:12){
+                if showSaved,let access=accountAccess{
+                    Button("Restore cloud collection"){
+                        cloudBusy=true
+                        Task{@MainActor in
+                            defer{cloudBusy=false}
+                            do{
+                                let ids=try await guestCloudIds(access)
+                                guard !Task.isCancelled else{return}
+                                cloudIds=ids
+                                for item in page?.looks ?? [] where ids.contains(item.id){saved[item.id]=item}
+                                cloudStatus="Cloud identifiers loaded. Matching live listings restored."
+                            }catch{cloudStatus="Cloud collection unavailable. Local looks unchanged."}
+                        }
+                    }.disabled(cloudBusy)
+                    if !cloudStatus.isEmpty{Text(cloudStatus).font(.caption)}
+                }
                 HStack{Text(showSaved ? "Your collection":(gridMode ? "Discover":"For you")).font(.system(size:30,design:.serif));Spacer();Button{if collectionOnly{onExplore()}else{localSaved.toggle()}}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
                 
                 if showSaved{
@@ -689,4 +709,21 @@ private struct GuestProductDetails:View{
             }.navigationTitle("The details").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){dismiss()}}}
         }.task(id:item.image){if let url=item.image{photo=await loadGuestPhoto(url,width:900)};complete=true}
     }
+}
+
+private func guestCloudIds(_ access:String) async throws -> Set<String>{
+    var ids=Set<String>();var cursor:String?
+    repeat{
+        var components=URLComponents(string:guestOrigin+"/v1/account/collection")!
+        if let cursor{components.queryItems=[URLQueryItem(name:"after",value:cursor)]}
+        var request=URLRequest(url:components.url!)
+        request.setValue("Bearer "+access,forHTTPHeaderField:"Authorization")
+        let data=try await guestBytes(request,limit:200000)
+        guard let root=try JSONSerialization.jsonObject(with:data) as? [String:Any],let rows=root["items"] as? [[String:Any]] else{throw GuestFailure(message:"Invalid collection")}
+        for row in rows{guard let id=row["id"] as? String else{throw GuestFailure(message:"Invalid item")};ids.insert(id)}
+        let next=root["next_cursor"] as? String
+        guard next == nil || next != cursor else{throw GuestFailure(message:"Invalid cursor")}
+        cursor=next
+    }while cursor != nil
+    return ids
 }
