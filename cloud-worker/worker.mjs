@@ -253,6 +253,38 @@ async function accountPreferences(request,env,fetcher){
     return json(row.conflict===true?409:200,{audience:row.audience,revision:row.revision});
   }catch{return json(503,{error:'Cloud preferences unavailable'});}
 }
+async function accountCollection(request,env,fetcher){
+  if(env.SWAY_COLLECTION_ENABLED!=='true'||!env.SUPABASE_SERVER_KEY||!env.CATALOG_CLIENT_LIMIT||!env.CATALOG_EDGE_LIMIT)return json(503,{error:'Cloud collection unavailable'});
+  const ip=request.headers.get('CF-Connecting-IP');
+  if(!ip||ip.length>64)return json(503,{error:'Cloud collection unavailable'});
+  try{
+    if(!(await env.CATALOG_CLIENT_LIMIT.limit({key:'collection:'+ip})).success||!(await env.CATALOG_EDGE_LIMIT.limit({key:'collection'})).success)return json(429,{error:'Please wait'});
+    const verified=await accountSession(request,env,fetcher);
+    if(!verified.ok)return verified;
+    const {id}=await verified.json();
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return json(401,{error:'Invalid session'});
+    const key=env.SUPABASE_SERVER_KEY;
+    const headers={apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{}),'Content-Type':'application/json'};
+    const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
+    const item=new URL(request.url).searchParams.get('item');
+    if(typeof item!=='string'||!item||item.length>256||/[\x00-\x1f\x7f]/.test(item))return json(400,{error:'Invalid item'});
+    let url,init={headers,redirect:'error',signal:AbortSignal.timeout(10000)};
+    if(request.method==='GET'){
+      url=new URL('/rest/v1/sway_saved_items',base);url.searchParams.set('user_id','eq.'+id);url.searchParams.set('item_id','eq.'+item);url.searchParams.set('select','saved,revision');
+    }else{
+      if(request.headers.get('Content-Type')?.split(';')[0]!=='application/json')return json(415,{error:'Expected JSON'});
+      let body;try{body=JSON.parse(await boundedText(request,1024));}catch{return json(400,{error:'Invalid item'});}
+      if(!body||Object.keys(body).length!==2||typeof body.saved!=='boolean'||!Number.isInteger(body.revision)||body.revision<0||body.revision>=2147483647)return json(400,{error:'Invalid item'});
+      url=new URL('/rest/v1/rpc/sway_write_saved_item',base);init={...init,method:'POST',body:JSON.stringify({p_user_id:id,p_item_id:item,p_saved:body.saved,p_revision:body.revision})};
+    }
+    const res=await fetcher(url,init);
+    if(!res.ok){await res.body?.cancel();return json(503,{error:'Cloud collection unavailable'});}
+    const result=JSON.parse(await boundedText(res,2048));
+    const row=request.method==='GET'?(Array.isArray(result)&&result.length<=1?result[0]||{saved:false,revision:0}:null):result;
+    if(!row||typeof row.saved!=='boolean'||!Number.isInteger(row.revision)||row.revision<0||(request.method==='PUT'&&typeof row.conflict!=='boolean'))return json(503,{error:'Cloud collection unavailable'});
+    return json(row.conflict===true?409:200,{saved:row.saved,revision:row.revision});
+  }catch{return json(503,{error:'Cloud collection unavailable'});}
+}
 async function accountSession(request,env,fetcher){
   const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
   if(env.SWAY_ACCOUNTS_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY)return json(503,{error:'Accounts are not enabled'});
@@ -335,6 +367,7 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher,
   if(request.method==='POST'&&path==='/v1/account/apple')return accountSocial(request,env,fetcher,'apple');
   if(request.method==='POST'&&path==='/v1/account/refresh')return accountLifecycle(request,env,fetcher,false);
   if(request.method==='POST'&&path==='/v1/account/logout')return accountLifecycle(request,env,fetcher,true);
+  if(path==='/v1/account/collection/item'&&['GET','PUT'].includes(request.method))return accountCollection(request,env,fetcher);
   if(path==='/v1/account/preferences'&&['GET','PUT'].includes(request.method))return accountPreferences(request,env,fetcher);
   if(path==='/v1/account/session'&&request.method==='GET')return accountSession(request,env,fetcher);
   if(path==='/v1/beta/session'&&request.method==='POST')return enrollGuest(request,env,fetcher);
