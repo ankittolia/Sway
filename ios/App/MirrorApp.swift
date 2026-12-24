@@ -1,6 +1,7 @@
 import SwiftUI
 import Security
 import CryptoKit
+import AuthenticationServices
 import GoogleSignIn
 import PhotosUI
 import UIKit
@@ -376,6 +377,7 @@ private struct SwayEmailAccount: View {
     @Binding var token:String?
     @Binding var message:String
     @State private var job:Task<Void,Never>?
+    @State private var appleNonce:String?
     var body: some View {
         VStack(alignment:.leading,spacing:10){
             Text(token == nil ? "Account · Guest":"Account · Signed in").font(.headline)
@@ -385,6 +387,16 @@ private struct SwayEmailAccount: View {
                 Button("Clear this device only"){do{try SwayCredentialVault.clear();token=nil;sent=false;email="";code="";message=""}catch{message="Unable to clear session."}}.disabled(busy)
                 if !message.isEmpty {Text(message).font(.caption)}
             } else {
+                if Bundle.main.object(forInfoDictionaryKey:"SwayAppleSignInEnabled") as? String == "YES" && !sent {
+                    SignInWithAppleButton(.continue,onRequest:{ request in
+                        var bytes=[UInt8](repeating:0,count:32)
+                        guard SecRandomCopyBytes(kSecRandomDefault,bytes.count,&bytes)==errSecSuccess else{appleNonce=nil;message="Unable to start sign-in.";return}
+                        let nonce=Data(bytes).base64EncodedString().replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_").replacingOccurrences(of:"=",with:"")
+                        appleNonce=nonce;busy=true;message=""
+                        request.nonce=SHA256.hash(data:Data(nonce.utf8)).map{String(format:"%02x",$0)}.joined()
+                    },onCompletion:{ result in completeApple(result) })
+                    .signInWithAppleButtonStyle(.black).frame(height:44).disabled(busy)
+                }
                 if googleConfigured && !sent { Button("Continue with Google"){googleSignIn()}.buttonStyle(.bordered).disabled(busy) }
                 TextField("Email address",text:$email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(sent || busy)
                 if sent { TextField("Verification code",text:$code).textContentType(.oneTimeCode).keyboardType(.numberPad).textFieldStyle(.roundedBorder).disabled(busy) }
@@ -393,6 +405,36 @@ private struct SwayEmailAccount: View {
                 if !message.isEmpty {Text(message).font(.caption)}
             }
         }.onDisappear{code="";sent=false}
+    }
+    private func completeApple(_ result:Result<ASAuthorization,Error>){
+        guard let nonce=appleNonce else{return}
+        appleNonce=nil
+        guard case .success(let authorization)=result,
+              let credential=authorization.credential as? ASAuthorizationAppleIDCredential,
+              let data=credential.identityToken,let idToken=String(data:data,encoding:.utf8) else{
+            busy=false
+            if case .failure(let error)=result,(error as? ASAuthorizationError)?.code == .canceled{return}
+            message="Apple sign-in could not be completed.";return
+        }
+        job=Task { @MainActor in
+            defer{busy=false}
+            let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
+            defer{session.finishTasksAndInvalidate()}
+            do{
+                var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/apple")!)
+                request.httpMethod="POST";request.timeoutInterval=15
+                request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                request.httpBody=try JSONSerialization.data(withJSONObject:["id_token":idToken,"nonce":nonce])
+                let (data,response)=try await session.data(for:request)
+                try Task.checkCancellation()
+                guard (response as? HTTPURLResponse)?.statusCode==200,
+                      let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                      let access=object["access_token"] as? String,!access.isEmpty,
+                      let refresh=object["refresh_token"] as? String else{throw URLError(.badServerResponse)}
+                try SwayCredentialVault.save(refresh)
+                token=access;sent=false;email="";code=""
+            }catch{if !Task.isCancelled{message="Apple sign-in could not be completed. Try again or continue with email."}}
+        }
     }
     private var googleConfigured:Bool {
         guard let client=Bundle.main.object(forInfoDictionaryKey:"GIDClientID") as? String,
