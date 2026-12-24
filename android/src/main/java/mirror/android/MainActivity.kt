@@ -522,7 +522,8 @@ class MainActivity : ComponentActivity() {
     var message by remember{mutableStateOf("")}
     val scope=rememberCoroutineScope()
     LaunchedEffect(Unit){
-        if(token!=null)return@LaunchedEffect
+        if(swayAccessFresh(token))return@LaunchedEffect
+        token=null
         busy=true
         try{
             token=withContext(Dispatchers.IO){
@@ -628,3 +629,11 @@ private object SwayCredentialVault {
     }
     @Synchronized fun clear(context:Context){android.util.AtomicFile(file(context)).delete()}
 }
+
+ // Unverified JWT expiry is only a refresh hint; the server remains the authorization boundary.
+private fun swayAccessFresh(token:String?):Boolean=try{
+    val payload=token?.split('.')?.getOrNull(1) ?: ""
+    val bytes=android.util.Base64.decode(payload,android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+    val expiry=org.json.JSONObject(String(bytes,Charsets.UTF_8)).getLong("exp")
+    expiry>System.currentTimeMillis()/1000+60
+}catch(_:Exception){false}
