@@ -20,6 +20,7 @@ struct SwayView: View {
     @State private var revision = 0
     @State private var destination = "Discover"
     @State private var accountToken:String?
+    @StateObject private var favoriteSync=GuestFavoriteSync()
     @State private var accountBusy=false
     @State private var accountMessage=""
     @State private var feed = "For You"
@@ -111,6 +112,7 @@ struct SwayView: View {
     }
     @MainActor private func restoreSession() async {
         guard !accountBusy,!swayAccessFresh(accountToken) else{return}
+        favoriteSync.reset(nil)
         accountToken=nil
         accountBusy=true;accountMessage="";defer{accountBusy=false}
         do{
@@ -130,7 +132,7 @@ struct SwayView: View {
         Group {
                 switch name {
                 case "Discover":
-                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredAudience:audience,preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,accountAccess:accountToken,samplePhoto:$tryOnSamplePhoto) }
+                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredAudience:audience,preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,accountAccess:accountToken,favoriteSync:favoriteSync,samplePhoto:$tryOnSamplePhoto) }
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
@@ -153,7 +155,7 @@ struct SwayView: View {
                         }
                     }
                 case "Collection":
-                    GuestDiscover(onSamples:{destination="Discover";showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,collectionOnly:true,accountAccess:accountToken,onExplore:{showSamples=false;destination="Discover"},samplePhoto:$tryOnSamplePhoto)
+                    GuestDiscover(onSamples:{destination="Discover";showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,collectionOnly:true,accountAccess:accountToken,favoriteSync:favoriteSync,onExplore:{showSamples=false;destination="Discover"},samplePhoto:$tryOnSamplePhoto)
                 case "Sample collection":
                     ScrollView {
                         VStack(alignment:.leading,spacing:14) {
