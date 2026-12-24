@@ -554,6 +554,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var expanded by remember{mutableStateOf(false)}
     var consent by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
+    var renderJob by remember{mutableStateOf<Job?>(null)}
     var loading by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf<String?>(null)}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri->
@@ -592,13 +593,13 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 val original=person?:return@Button
                 val id=item.tryId?:return@Button
                 busy=true;consent=false;message=null
-                scope.launch{
+                renderJob=scope.launch{
                     try{val token=getOrEnrollBetaSession(context);val rendered=generateCatalogTryOn(original,token,id);ensureActive();comparison="After";expanded=false;result=rendered}
                     catch(e:CancellationException){throw e}catch(e:Exception){message=(e as? IllegalStateException)?.message?:"Preview unavailable. Try again later."}
                     finally{busy=false}
                 }
             },modifier=Modifier.fillMaxWidth()){Text("Create preview")}
-            if(busy)GuestLoadingBar("Creating your look…")
+            if(busy){GuestLoadingBar("Creating your look…");TextButton(onClick={renderJob?.cancel();renderJob=null;person=null;source=null;result=null;consent=false;onSamplePhoto(null);message="Preview canceled. Server processing may continue."}){Text("Cancel and clear photo")}}
             message?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             result?.let{rendered->
                 Text("Your new look",fontFamily=FontFamily.Serif,fontSize=28.sp)

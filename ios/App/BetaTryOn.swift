@@ -152,7 +152,7 @@ struct BetaTryOn: View {
             Toggle("I have permission to use these non-sensitive sample images and send them to the cloud AI provider.",isOn:$consent).font(.footnote).disabled(busy)
             Button { generate() } label: { Label("Try it on",systemImage:"sparkles").font(.headline).frame(maxWidth:.infinity,minHeight:40) }.buttonStyle(.borderedProminent)
                 .disabled(busy || person == nil || (catalogId == nil && garment == nil) || !consent || result != nil)
-            if busy { ProgressView("Creating your look…") }
+            if busy { ProgressView("Creating your look…"); Button("Cancel and clear images",role:.destructive){clearImages();message="Preview canceled. Server processing may continue."} }
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
             if let result {
                 Text("Your new look").font(.system(size:28,design:.serif))
@@ -171,7 +171,7 @@ struct BetaTryOn: View {
             }
             Text("The cloud provider may retain uploads. Your sample photo stays in this app session until removed. Leaving may not cancel server work.").font(.caption)
             Button("Clear images and result") {
-                personPick=nil; garmentPick=nil; person=nil; samplePhoto=nil; garment=nil; reset()
+                clearImages()
             }.disabled(busy)
         }
         .task(id:personPick) { person=samplePhoto; reset(); if let pick = personPick { person=nil;samplePhoto=nil; do { let d = try await load(pick); try Task.checkCancellation(); person=d;samplePhoto=d } catch is CancellationError {} catch { if !Task.isCancelled { message="Could not load sample image." } } } }
@@ -179,6 +179,9 @@ struct BetaTryOn: View {
         .onChange(of:category) { _,_ in reset() }
         .onChange(of:photoType) { _,_ in reset() }
         .onDisappear { job?.cancel(); job=nil; busy=false; person=nil; garment=nil; personPick=nil; garmentPick=nil; reset() }
+    }
+    private func clearImages() {
+        job?.cancel();job=nil;busy=false;personPick=nil;garmentPick=nil;person=nil;samplePhoto=nil;garment=nil;reset()
     }
     private func reset() { consent=false; result=nil; message=nil }
     private func load(_ pick:PhotosPickerItem) async throws -> Data {
