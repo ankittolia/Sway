@@ -113,18 +113,16 @@ struct SwayView: View {
     }
     @MainActor private func restoreSession() async {
         guard !accountBusy,!swayAccessFresh(accountToken) else{return}
-        favoriteSync.reset(nil)
-        accountToken=nil
         accountBusy=true;accountMessage="";defer{accountBusy=false}
         do{
-            guard let refresh=try SwayCredentialVault.read() else{return}
+            guard let refresh=try SwayCredentialVault.read() else{accountToken=nil;return}
             let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
             defer{session.finishTasksAndInvalidate()}
             var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/refresh")!)
             request.httpMethod="POST";request.timeoutInterval=15;request.setValue("application/json",forHTTPHeaderField:"Content-Type")
             request.httpBody=try JSONSerialization.data(withJSONObject:["refresh_token":refresh])
             let (data,response)=try await session.data(for:request)
-            if (response as? HTTPURLResponse)?.statusCode==401{try SwayCredentialVault.clear();return}
+            if (response as? HTTPURLResponse)?.statusCode==401{try SwayCredentialVault.clear();accountToken=nil;return}
             guard (response as? HTTPURLResponse)?.statusCode==200,let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],let next=object["refresh_token"] as? String,let access=object["access_token"] as? String else{throw URLError(.badServerResponse)}
             try SwayCredentialVault.save(next);try Task.checkCancellation();accountToken=access
         }catch{if !Task.isCancelled{accountMessage="Session could not be restored. Retrying automatically."}}

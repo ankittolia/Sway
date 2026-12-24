@@ -80,7 +80,6 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(Unit){
         while(true){
         if(!accountBusy.value && !swayAccessFresh(accountToken.value)){
-        accountToken.value=null
         accountBusy.value=true
         accountMessage.value=""
         try{

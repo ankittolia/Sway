@@ -745,6 +745,8 @@ internal class GuestFavoriteSync{
     fun retry(scope:kotlinx.coroutines.CoroutineScope,token:String?){failed.toMap().forEach{(id,keep)->enqueue(scope,token,id,keep)}}
     fun reset(next:String?){
         if(access==next)return
+        val same=guestSyncSubject(access)?.let{it==guestSyncSubject(next)}==true
+        if(same){access=next;return}
         jobs.forEach{it.cancel()};jobs.clear()
         epoch++;access=next;enabled=false;status="";failed.clear();latest.clear()
     }
@@ -758,11 +760,17 @@ internal class GuestFavoriteSync{
                 lock.lock()
                 try{
                     ensureActive()
-                    if(access!=token||epoch!=generation||latest[id]!=version)return@launch
-                    val ok=withContext(Dispatchers.IO){guestWriteItem(token,id,keep)}
-                    if(access==token&&epoch==generation&&latest[id]==version){latest.remove(id);if(ok)failed.remove(id) else failed[id]=keep;status=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."}
+                    if(epoch!=generation||latest[id]!=version)return@launch
+                    val current=access ?: return@launch
+                    val ok=withContext(Dispatchers.IO){guestWriteItem(current,id,keep)}
+                    if(epoch==generation&&latest[id]==version){latest.remove(id);if(ok)failed.remove(id) else failed[id]=keep;status=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."}
                 }finally{lock.unlock()}
-            }catch(e:CancellationException){throw e}catch(_:Exception){if(access==token&&epoch==generation&&latest[id]==version){latest.remove(id);failed[id]=keep;status="Cloud sync failed. Local change kept."}}
+            }catch(e:CancellationException){throw e}catch(_:Exception){if(epoch==generation&&latest[id]==version){latest.remove(id);failed[id]=keep;status="Cloud sync failed. Local change kept."}}
         })
     }
 }
+
+private fun guestSyncSubject(token:String?):String?=try{
+    val parts=token?.split('.') ?: emptyList()
+    if(parts.size!=3)null else JSONObject(String(android.util.Base64.decode(parts[1],android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING),Charsets.UTF_8)).optString("sub").takeIf{it.matches(Regex("[0-9a-fA-F-]{36}"))}
+}catch(_:Exception){null}
