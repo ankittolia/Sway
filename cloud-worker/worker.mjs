@@ -80,6 +80,20 @@ function configured(env){
   if(env.SWAY_PROVIDER==='hf-dedicated')return env.SWAY_BETA_ENABLED==='true'&&!!checkedURL(env.HF_DEDICATED_URL,'.hf.space')&&typeof env.HF_DEDICATED_KEY==='string'&&env.HF_DEDICATED_KEY.length>=32&&!!env.HF_TOKEN&&!!checkedURL(env.SUPABASE_URL,'.supabase.co')&&!!env.SUPABASE_SERVER_KEY;
   return false;
 }
+// Account tokens are distinct from sample-only beta installation tokens.
+async function accountSession(request,env,fetcher){
+  const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
+  if(env.SWAY_ACCOUNTS_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY)return json(503,{error:'Accounts are not enabled'});
+  const auth=request.headers.get('Authorization')||'';
+  if(auth.length>8192||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth))return json(401,{error:'Invalid account session'});
+  try{
+    const res=await fetcher(new URL('/auth/v1/user',base),{redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:auth,apikey:env.SUPABASE_PUBLIC_KEY}});
+    if(!res.ok){await res.body?.cancel();return json(res.status===401||res.status===403?401:503,{error:'Account session unavailable'});}
+    const user=JSON.parse(await boundedText(res,64000));
+    if(typeof user.id!=='string'||! /^[0-9a-f-]{36}$/i.test(user.id)||user.is_anonymous===true)return json(401,{error:'Invalid account session'});
+    return json(200,{id:user.id});
+  }catch{return json(503,{error:'Account session unavailable'});}
+}
 async function betaRPC(name,token,env,fetcher){
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
   const url=new URL('/rest/v1/rpc/'+name,env.SUPABASE_URL);
@@ -142,6 +156,7 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher,
   }
   if(request.method==='GET'&&(path==='/v1/catalog/search'||path==='/v1/discover'))return catalog(request,env,json,matches);
   if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),guest_catalog:guestCatalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
+  if(path==='/v1/account/session'&&request.method==='GET')return accountSession(request,env,fetcher);
   if(path==='/v1/beta/session'&&request.method==='POST')return enrollGuest(request,env,fetcher);
   const guestCatalogRender=path==='/v1/beta/catalog-try-on';
   if((path!=='/v1/try-on'&&!guestCatalogRender)||request.method!=='POST')return json(404,{error:'Not found'});
