@@ -294,6 +294,7 @@ private struct SwayWelcome:View {
     @State private var chosen:String
     @State private var budget:Double
     @State private var practiced=""
+    @GestureState private var practiceDrag:CGFloat=0
     let onSkip:()->Void
     let onFinish:(String,Double)->Void
     init(audience:Binding<String>,initialCategory:String,initialBudget:Double,onSkip:@escaping ()->Void,onFinish:@escaping (String,Double)->Void){
@@ -318,8 +319,10 @@ private struct SwayWelcome:View {
                     Slider(value:$budget,in:25...250,step:5)
                     Text("You can change these anytime.").foregroundStyle(.secondary)
                 }else{
-                    VStack(spacing:12){Image(systemName:"tshirt").font(.system(size:72));Text("Sample garment");Text(practiced.isEmpty ? "Choose pass or save":practiced)}.frame(maxWidth:.infinity).padding(24).background(.thinMaterial,in:RoundedRectangle(cornerRadius:20))
-                    .gesture(DragGesture(minimumDistance:30).onEnded{v in if abs(v.translation.width)>abs(v.translation.height) && abs(v.translation.width)>60{practiced=v.translation.width>0 ? "Saved":"Passed"}})
+                    VStack(spacing:12){Image(systemName:"tshirt").font(.system(size:72));Text("Sample garment");Text(practiceDrag>20 ? "♡ SAVE" : practiceDrag < -20 ? "× PASS" : practiced.isEmpty ? "Swipe this card":practiced).font(.headline);Text("Practice only · no changes to your collection").font(.caption).foregroundStyle(.secondary)}.frame(maxWidth:.infinity).padding(24).background(.thinMaterial,in:RoundedRectangle(cornerRadius:20))
+                    .rotationEffect(.degrees(Double(practiceDrag)/30))
+                    .offset(x:practiceDrag*0.25)
+                    .gesture(DragGesture(minimumDistance:20).updating($practiceDrag){v,state,_ in if abs(v.translation.width)>abs(v.translation.height){state=v.translation.width}}.onEnded{v in if abs(v.translation.width)>abs(v.translation.height) && abs(v.translation.width)>120{practiced=v.translation.width>0 ? "Saved":"Passed"}})
                     HStack{Button("× Pass"){practiced="Passed"}.buttonStyle(.bordered);Spacer();Button("♡ Save"){practiced="Saved"}.buttonStyle(.borderedProminent)}
                     Text("Swipe left to pass, right to save. Try-on is optional.").foregroundStyle(.secondary)
                 }
