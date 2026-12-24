@@ -777,6 +777,7 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
     private var latest:[String:UUID]=[:]
     func reset(_ next:String?){
         guard access != next else{return}
+        if let subject=guestSyncSubject(access),subject==guestSyncSubject(next){access=next;return}
         epoch=UUID();tail?.cancel();tail=nil;access=next;enabled=false;status="";failed=[:];latest=[:]
     }
     func enqueue(_ token:String?,_ id:String,_ keep:Bool){
@@ -786,11 +787,20 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
         let previous=tail,generation=epoch
         tail=Task{@MainActor [weak self] in
             await previous?.value
-            guard let self,!Task.isCancelled,self.epoch==generation,self.latest[id]==version else{return}
+            guard let self,!Task.isCancelled,self.epoch==generation,self.latest[id]==version,let current=self.access else{return}
             do{
-                try await guestWriteItem(token,id,keep)
+                try await guestWriteItem(current,id,keep)
                 if self.epoch==generation && self.latest[id]==version{self.latest.removeValue(forKey:id);self.failed.removeValue(forKey:id);self.status="Cloud collection updated."}
             }catch{if self.epoch==generation && self.latest[id]==version{self.latest.removeValue(forKey:id);self.failed[id]=keep;self.status="Cloud conflict or unavailable. Local change kept."}}
         }
     }
+}
+
+private func guestSyncSubject(_ token:String?) -> String?{
+    guard let token else{return nil}
+    let parts=token.split(separator:".");guard parts.count==3 else{return nil}
+    var payload=String(parts[1]).replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")
+    payload += String(repeating:"=",count:(4-payload.count%4)%4)
+    guard let data=Data(base64Encoded:payload),let row=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],let sub=row["sub"] as? String,UUID(uuidString:sub) != nil else{return nil}
+    return sub
 }
