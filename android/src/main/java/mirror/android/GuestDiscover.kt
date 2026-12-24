@@ -278,7 +278,8 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     val current=page?.looks?.getOrNull(index)
     // Keep the previous photo for undo, plus current and next two. Restart only when URLs change.
     val urls=if(gridMode||showSaved)emptyList() else page?.looks?.drop((index-1).coerceAtLeast(0))?.take(if(index==0)3 else 4)?.mapNotNull{it.image}?.distinct().orEmpty()
-    LaunchedEffect(urls){
+    var photoRetry by remember{mutableIntStateOf(0)}
+    LaunchedEffect(urls,photoRetry){
         photos.keys.toList().filter{it !in urls}.forEach{photos.remove(it)}
         unavailable.keys.toList().filter{it !in urls}.forEach{unavailable.remove(it)}
         coroutineScope {
@@ -463,7 +464,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                             Box(Modifier.fillMaxSize().clickable{detail=current},contentAlignment=Alignment.Center){
                                 key(current.id){Crossfade(targetState=photo,label="retailerPhoto"){bitmap->
                                     if(bitmap!=null)Image(bitmap,current.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
-                                    else if(current.image==null || unavailable[current.image]==true)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text("Retailer photo unavailable")}
+                                    else if(current.image==null || unavailable[current.image]==true)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Text("Retailer photo unavailable");if(current.image!=null)TextButton(onClick={unavailable.remove(current.image);photoRetry++}){Text("Retry photo")}}}
                                     else GuestLoadingCard(showDetails=false)
                                 }}
                             }
