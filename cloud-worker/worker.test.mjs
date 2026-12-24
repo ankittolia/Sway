@@ -516,3 +516,18 @@ test('cloud preferences are gated and use verified account identity',async()=>{
  }).fetch(req(),config);
  assert.equal(r.status,409);assert.deepEqual(await r.json(),{audience:'Men',revision:2});
 });
+
+test('cloud saved item rejects stale writes without overwriting another device',async()=>{
+ const id='12345678-1234-1234-1234-123456789abc';
+ const config={...accountEnv,SWAY_COLLECTION_ENABLED:'true',SUPABASE_SERVER_KEY:'server_test'};
+ const req=()=>new Request('https://worker.test/v1/account/collection/item?item=product-1',{method:'PUT',headers:{Authorization:'Bearer a.b.c','Content-Type':'application/json','CF-Connecting-IP':'192.0.2.1'},body:JSON.stringify({saved:false,revision:1})});
+ assert.equal((await createWorker(noCalls).fetch(req(),accountEnv)).status,503);
+ let calls=0;
+ const r=await createWorker(async(url,init)=>{
+  if(++calls===1)return Response.json({id,is_anonymous:false});
+  assert.equal(String(url),'https://sway-test.supabase.co/rest/v1/rpc/sway_write_saved_item');
+  assert.deepEqual(JSON.parse(init.body),{p_user_id:id,p_item_id:'product-1',p_saved:false,p_revision:1});
+  return Response.json({conflict:true,saved:true,revision:2});
+ }).fetch(req(),config);
+ assert.equal(r.status,409);assert.deepEqual(await r.json(),{saved:true,revision:2});
+});
