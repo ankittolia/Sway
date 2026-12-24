@@ -437,3 +437,20 @@ test('Apple revocation refuses mismatched subject, audience or expired identity'
     assert.equal(calls,1);
   }
 });
+
+test('deletion recovery RPC uses fixed server-only endpoint and validates state',async()=>{
+  const {deletionRecovery}=await import('./deletion-recovery.mjs');
+  const id='12345678-1234-1234-1234-123456789abc';
+  const env={SUPABASE_URL:'https://sway-test.supabase.co',SUPABASE_SERVER_KEY:'server_test'};
+  assert.equal(await deletionRecovery(id,'begin',env,async(url,init)=>{
+    assert.equal(String(url),'https://sway-test.supabase.co/rest/v1/rpc/sway_deletion_recovery');
+    assert.equal(init.redirect,'error');assert.equal(init.headers.apikey,'server_test');
+    assert.deepEqual(JSON.parse(init.body),{p_user_id:id,p_action:'begin'});
+    return Response.json('requested');
+  }),'requested');
+  await assert.rejects(deletionRecovery(id,'read',env,async()=>Response.json('unexpected')));
+  await assert.rejects(deletionRecovery(id,'read',env,async()=>new Response(null,{status:503})));
+  await assert.rejects(deletionRecovery(id,'read',env,async()=>Response.json('x'.repeat(2000))));
+  await assert.rejects(deletionRecovery(id,'other',env,noCalls));
+  await assert.rejects(deletionRecovery(id,'read',{...env,SUPABASE_URL:'https://example.com'},noCalls));
+});
