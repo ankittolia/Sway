@@ -352,3 +352,27 @@ test('Google and Apple flags cannot enable each other',async()=>{
     assert.equal((await createWorker(noCalls).fetch(accountRequest(route,input),{...accountEnv,[flag]:'true'})).status,503);
   }
 });
+
+test('account deletion is gated, requires confirmation and uses verified identity only',async()=>{
+  const config={...accountEnv,SWAY_ACCOUNT_DELETION_ENABLED:'true',SUPABASE_SERVER_KEY:'server_test'};
+  const request=(body)=>accountRequest('delete',body,'Bearer a.b.c');
+  assert.equal((await createWorker(noCalls).fetch(request({confirm:'DELETE'}),accountEnv)).status,503);
+  assert.equal((await createWorker(noCalls).fetch(request({confirm:'DELETE',id:'other'}),config)).status,400);
+  const id='12345678-1234-1234-1234-123456789abc';
+  for(const provider of ['email','google','apple']){
+    let calls=0;
+    const r=await createWorker(async(url,init)=>{
+      calls++;
+      if(calls===1){
+        assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/user');
+        assert.equal(init.headers.Authorization,'Bearer a.b.c');
+        return Response.json({id,is_anonymous:false,identities:[{provider}]});
+      }
+      assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/admin/users/'+id);
+      assert.equal(init.method,'DELETE');assert.equal(init.headers.apikey,'server_test');
+      return new Response(null,{status:204});
+    }).fetch(request({confirm:'DELETE'}),config);
+    assert.equal(r.status,provider==='apple'?409:200);
+    assert.equal(calls,provider==='apple'?1:2);
+  }
+});
