@@ -200,9 +200,10 @@ private func rankGuestLooks(_ looks:[GuestLook],category:String,budget:Int,histo
 }
 struct GuestDiscover:View {
     let onSamples:()->Void
+    var preferredAudience:String="All"
     var preferredCategory:String="All"
     var preferredBudgetCents:Int=15000
-    init(onSamples:@escaping ()->Void,preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
+    init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
     @State private var query=""
     @State private var category="all"
     @State private var brand=""
@@ -267,8 +268,8 @@ struct GuestDiscover:View {
         else{
             let dollars=Int(budget)
             if !budget.isEmpty && !(dollars.map{(1...99999).contains($0)} ?? false){status="Enter a valid whole-dollar budget.";return}
-            let searchText=[brand,guestUTF16Prefix(query.trimmingCharacters(in:.whitespacesAndNewlines),limit:max(0,120-brand.utf16.count-(brand.isEmpty ? 0 : 1)))].filter{!$0.isEmpty}.joined(separator:" ")
-            params=["q":searchText,"category":category,"shop":shop,"size":String(size.prefix(200)),"color":String(color.prefix(200)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
+            let searchText=[brand,preferredAudience=="All" ? "" : preferredAudience.lowercased()+" clothing",guestUTF16Prefix(query.trimmingCharacters(in:.whitespacesAndNewlines),limit:max(0,120-brand.utf16.count-(brand.isEmpty ? 0 : 1)))].filter{!$0.isEmpty}.joined(separator:" ")
+            params=["q":guestUTF16Prefix(searchText,limit:120),"category":category,"shop":shop,"size":String(size.prefix(200)),"color":String(color.prefix(200)),"max_price_cents":dollars.map{String($0*100)} ?? "","limit":"12"]
             page=nil;index=0;photos=[:];unavailable=[];attemptedCursor=nil;gridAnchor=nil
         }
         work?.cancel();generation=UUID();let id=generation;busy = !next;paging=next;status=""
