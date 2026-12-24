@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
     val session = remember { Session().apply { restore(prefs.getString("snapshot", "") ?: "") } }
     var revision by remember { mutableIntStateOf(0) }
     var destination by remember { mutableStateOf("Discover") }
+    var audience by remember { mutableStateOf(prefs.getString("shopping_audience","All") ?: "All") }
+    fun setAudience(value:String){audience=value;prefs.edit().putString("shopping_audience",value).apply()}
     var welcome by remember { mutableStateOf(!prefs.getBoolean("welcome_seen_v1",false)) }
     fun dismissWelcome(){welcome=false;prefs.edit().putBoolean("welcome_seen_v1",true).apply()}
     val retailerFavorites=remember{mutableStateMapOf<String,GuestLook>()}
@@ -182,7 +184,9 @@ class MainActivity : ComponentActivity() {
                     Text("Step ${step+1} of 3",color=accent)
                     when(step){
                         0->{Text("Discover clothing, save favorites and build outfits.");Text("No account or body photo needed to browse.",color=muted)}
-                        1->{Text("What would you like to explore?")
+                        1->{Text("Shop for")
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Men","Women").forEach{v->FilterChip(selected=audience==v,onClick={setAudience(v)},label={Text(v)})}}
+                            Text("What would you like to explore?")
                             listOf("All","Jackets","Shirts","Pants").chunked(2).forEach{pair->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){pair.forEach{c->FilterChip(selected=chosen==c,onClick={chosen=c},label={Text(c)})}}}
                             Text("Preferred budget: $"+chosenBudget.toInt())
                             Slider(value=chosenBudget,onValueChange={chosenBudget=it},valueRange=25f..250f,steps=44)
@@ -228,7 +232,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
-                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
+                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredAudience=audience,preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
                     "Samples" -> {
                         TextButton(onClick={destination="Discover"}){Text("Back to live discovery")}
                         if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Developer try-on tools",Modifier.weight(1f)); Text("→")}
@@ -398,6 +402,8 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Make it yours",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        Text("Shopping preference")
+                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Men","Women").forEach{v->FilterChip(selected=audience==v,onClick={setAudience(v)},label={Text(v)})}}
                         Text("01 / Full-body photo",fontWeight=FontWeight.Bold)
                         Text("Stand in even light with your whole body visible. The photo stays in this session.")
                         preview?.let{Image(it,"Selected body photo",Modifier.fillMaxWidth().height(220.dp),contentScale=ContentScale.Fit)}
