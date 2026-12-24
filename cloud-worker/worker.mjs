@@ -104,6 +104,37 @@ async function accountEmail(request,env,fetcher,verify){
     return json(200,{access_token:session.access_token,refresh_token:session.refresh_token,expires_in:session.expires_in});
   }catch{return json(503,{error:'Account service unavailable'});}
 }
+async function accountLifecycle(request,env,fetcher,logout){
+  const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
+  if(env.SWAY_ACCOUNTS_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY||!env.CATALOG_CLIENT_LIMIT||!env.CATALOG_EDGE_LIMIT)return json(503,{error:'Accounts are not enabled'});
+  const ip=request.headers.get('CF-Connecting-IP');
+  if(!ip||ip.length>64)return json(503,{error:'Account service unavailable'});
+  try{
+    const client=await env.CATALOG_CLIENT_LIMIT.limit({key:'account-lifecycle:'+ip});
+    const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'account-lifecycle'});
+    if(!client.success||!edge.success)return json(429,{error:'Please wait before trying again'});
+    const headers={apikey:env.SUPABASE_PUBLIC_KEY,'Content-Type':'application/json'};
+    let body;
+    if(logout){
+      const auth=request.headers.get('Authorization')||'';
+      if(auth.length>8192||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth))return json(401,{error:'Invalid account session'});
+      if(request.body!==null)return json(400,{error:'Unexpected request body'});
+      headers.Authorization=auth;
+    }else{
+      if(request.headers.get('Content-Type')?.split(';')[0]!=='application/json')return json(415,{error:'Expected JSON'});
+      let input;
+      try{input=JSON.parse(await boundedText(request,2048));}catch{return json(400,{error:'Invalid request'});}
+      if(typeof input?.refresh_token!=='string'||! /^[A-Za-z0-9_-]{1,1024}$/.test(input.refresh_token))return json(400,{error:'Invalid refresh token'});
+      body=JSON.stringify({refresh_token:input.refresh_token});
+    }
+    const res=await fetcher(new URL(logout?'/auth/v1/logout?scope=local':'/auth/v1/token?grant_type=refresh_token',base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers,body});
+    if(!res.ok){await res.body?.cancel();return json(res.status===429?429:res.status>=500?503:401,{error:'Account session unavailable'});}
+    if(logout){await res.body?.cancel();return json(200,{status:'signed_out'});}
+    const session=JSON.parse(await boundedText(res,64000));
+    if(typeof session.access_token!=='string'||typeof session.refresh_token!=='string'||typeof session.expires_in!=='number')return json(503,{error:'Account service unavailable'});
+    return json(200,{access_token:session.access_token,refresh_token:session.refresh_token,expires_in:session.expires_in});
+  }catch{return json(503,{error:'Account service unavailable'});}
+}
 async function accountSession(request,env,fetcher){
   const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
   if(env.SWAY_ACCOUNTS_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY)return json(503,{error:'Accounts are not enabled'});
@@ -181,6 +212,8 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher,
   if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),guest_catalog:guestCatalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
   if(request.method==='POST'&&path==='/v1/account/email/start')return accountEmail(request,env,fetcher,false);
   if(request.method==='POST'&&path==='/v1/account/email/verify')return accountEmail(request,env,fetcher,true);
+  if(request.method==='POST'&&path==='/v1/account/refresh')return accountLifecycle(request,env,fetcher,false);
+  if(request.method==='POST'&&path==='/v1/account/logout')return accountLifecycle(request,env,fetcher,true);
   if(path==='/v1/account/session'&&request.method==='GET')return accountSession(request,env,fetcher);
   if(path==='/v1/beta/session'&&request.method==='POST')return enrollGuest(request,env,fetcher);
   const guestCatalogRender=path==='/v1/beta/catalog-try-on';
