@@ -153,7 +153,7 @@ struct SwayView: View {
                         }
                     }
                 case "Collection":
-                    GuestDiscover(onSamples:{destination="Discover";showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,collectionOnly:true,onExplore:{showSamples=false;destination="Discover"},samplePhoto:$tryOnSamplePhoto)
+                    GuestDiscover(onSamples:{destination="Discover";showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,collectionOnly:true,accountAccess:accountToken,onExplore:{showSamples=false;destination="Discover"},samplePhoto:$tryOnSamplePhoto)
                 case "Sample collection":
                     ScrollView {
                         VStack(alignment:.leading,spacing:14) {
