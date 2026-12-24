@@ -561,7 +561,29 @@ class MainActivity : ComponentActivity() {
         }
     }
     Text(if(token==null)"Account · Guest" else "Account · Signed in",fontWeight=FontWeight.Bold)
-    if(token!=null){Text("Cloud sync is not connected.");TextButton(enabled=!busy,onClick={scope.launch{try{withContext(Dispatchers.IO){SwayCredentialVault.clear(context)};token=null;sent=false;email="";code=""}catch(e:CancellationException){throw e}catch(e:Exception){message="Unable to clear session."}}}){Text("Clear local session")}}
+    if(token!=null){
+        Text("Cloud sync is not connected.")
+        TextButton(enabled=!busy,onClick={
+            val access=token ?: return@TextButton
+            busy=true;message=""
+            scope.launch{
+                try{
+                    withContext(Dispatchers.IO){
+                        val conn=java.net.URL("https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/logout").openConnection() as java.net.HttpURLConnection
+                        try{
+                            conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000
+                            conn.requestMethod="POST";conn.setRequestProperty("Authorization","Bearer "+access)
+                            if(conn.responseCode!=200)throw IllegalStateException()
+                            SwayCredentialVault.clear(context)
+                        }finally{conn.disconnect()}
+                    }
+                    token=null;sent=false;email="";code=""
+                }catch(e:CancellationException){throw e}catch(e:Exception){message="Sign-out could not be confirmed. Try again or clear this device."}finally{busy=false}
+            }
+        }){Text("Sign out")}
+        TextButton(enabled=!busy,onClick={scope.launch{busy=true;try{withContext(Dispatchers.IO){SwayCredentialVault.clear(context)};token=null;sent=false;email="";code="";message=""}catch(e:CancellationException){throw e}catch(e:Exception){message="Unable to clear session."}finally{busy=false}}}){Text("Clear this device only")}
+        if(message.isNotEmpty())Text(message)
+    }
     else{
         OutlinedTextField(value=email,onValueChange={email=it.take(254)},label={Text("Email address")},singleLine=true,enabled=!sent&&!busy,modifier=Modifier.fillMaxWidth())
         if(sent)OutlinedTextField(value=code,onValueChange={code=it.filter{c->c in '0'..'9'}.take(6)},label={Text("Verification code")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
