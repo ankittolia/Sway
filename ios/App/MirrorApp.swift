@@ -71,7 +71,12 @@ struct SwayView: View {
             }
         }.padding(.top,8).background(bg.ignoresSafeArea()).tint(accent).preferredColorScheme(light ? .light : .dark)
         .task { session.restore(value:snapshot); syncControls(); revision += 1 }
-        .task { await restoreSession() }
+        .task {
+            while !Task.isCancelled {
+                await restoreSession()
+                do { try await Task.sleep(nanoseconds:60_000_000_000) } catch { break }
+            }
+        }
         .task(id:photo) {
             preview=nil; photoError=false
             guard let photo else { return }
@@ -104,7 +109,7 @@ struct SwayView: View {
     @MainActor private func restoreSession() async {
         guard !accountBusy,!swayAccessFresh(accountToken) else{return}
         accountToken=nil
-        accountBusy=true;defer{accountBusy=false}
+        accountBusy=true;accountMessage="";defer{accountBusy=false}
         do{
             guard let refresh=try SwayCredentialVault.read() else{return}
             let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
@@ -116,7 +121,7 @@ struct SwayView: View {
             if (response as? HTTPURLResponse)?.statusCode==401{try SwayCredentialVault.clear();return}
             guard (response as? HTTPURLResponse)?.statusCode==200,let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],let next=object["refresh_token"] as? String,let access=object["access_token"] as? String else{throw URLError(.badServerResponse)}
             try SwayCredentialVault.save(next);try Task.checkCancellation();accountToken=access
-        }catch{if !Task.isCancelled{accountMessage="Session could not be restored. Reopen Profile to retry."}}
+        }catch{if !Task.isCancelled{accountMessage="Session could not be restored. Retrying automatically."}}
     }
     @ViewBuilder private func tabContent(_ name:String) -> some View {
         Group {
