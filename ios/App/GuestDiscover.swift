@@ -249,7 +249,8 @@ struct GuestDiscover:View {
     @Binding var samplePhoto:Data?
     let collectionOnly:Bool
     let accountAccess:String?
-    @State private var cloudIds=Set<String>()
+    @State private var cloudJob:Task<Void,Never>?
+    @State private var cloudGeneration=UUID()
     @State private var cloudStatus=""
     @State private var cloudBusy=false
     let onExplore:()->Void
@@ -325,15 +326,17 @@ struct GuestDiscover:View {
                 if showSaved,let access=accountAccess{
                     Button("Restore cloud collection"){
                         cloudBusy=true
-                        Task{@MainActor in
-                            defer{cloudBusy=false}
+                        let restoreGeneration=cloudGeneration
+                        cloudJob=Task{@MainActor in
+                            defer{if cloudGeneration==restoreGeneration{cloudBusy=false}}
                             do{
                                 let ids=try await guestCloudIds(access)
-                                guard !Task.isCancelled else{return}
-                                cloudIds=ids
-                                for item in page?.looks ?? [] where ids.contains(item.id){saved[item.id]=item}
-                                cloudStatus="Cloud identifiers loaded. Matching live listings restored."
-                            }catch{cloudStatus="Cloud collection unavailable. Local looks unchanged."}
+                                guard !Task.isCancelled,cloudGeneration==restoreGeneration else{return}
+                                let now=Date()
+                                let matches=(page?.looks ?? []).filter{ids.contains($0.id) && !$0.metadataExpired(at:now)}
+                                for item in matches{saved[item.id]=item.withoutExpiredPrice(at:now)}
+                                cloudStatus="\(matches.count) of \(ids.count) cloud favorites matched current listings. Other items are not restored yet."
+                            }catch{if !Task.isCancelled && cloudGeneration==restoreGeneration{cloudStatus="Cloud collection unavailable. Local looks unchanged."}}
                         }
                     }.disabled(cloudBusy)
                     if !cloudStatus.isEmpty{Text(cloudStatus).font(.caption)}
@@ -538,7 +541,8 @@ struct GuestDiscover:View {
                 }
             }
         }
-        .onDisappear{generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];tasteHistory=[];retailers=[:];localSaved=false}
+        .onChange(of:accountAccess){_,_ in cloudGeneration=UUID();cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus=""}
+        .onDisappear{cloudGeneration=UUID();cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus="";generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];tasteHistory=[];retailers=[:];localSaved=false}
         .sheet(item:$detail){item in
             GuestProductDetails(item:item,saved:saved[item.id] != nil,onSave:{
                 if saved[item.id] != nil{saved.removeValue(forKey:item.id);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
@@ -712,7 +716,7 @@ private struct GuestProductDetails:View{
 }
 
 private func guestCloudIds(_ access:String) async throws -> Set<String>{
-    var ids=Set<String>();var cursor:String?
+    var ids=Set<String>();var cursors=Set<String>();var cursor:String?
     repeat{
         var components=URLComponents(string:guestOrigin+"/v1/account/collection")!
         if let cursor{components.queryItems=[URLQueryItem(name:"after",value:cursor)]}
@@ -722,7 +726,7 @@ private func guestCloudIds(_ access:String) async throws -> Set<String>{
         guard let root=try JSONSerialization.jsonObject(with:data) as? [String:Any],let rows=root["items"] as? [[String:Any]] else{throw GuestFailure(message:"Invalid collection")}
         for row in rows{guard let id=row["id"] as? String else{throw GuestFailure(message:"Invalid item")};ids.insert(id)}
         let next=root["next_cursor"] as? String
-        guard next == nil || next != cursor else{throw GuestFailure(message:"Invalid cursor")}
+        guard next.map({cursors.insert($0).inserted}) ?? true else{throw GuestFailure(message:"Invalid cursor")}
         cursor=next
     }while cursor != nil
     return ids
