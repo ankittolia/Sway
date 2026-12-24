@@ -116,7 +116,7 @@ private func guestDisplayURL(_ original:URL,width:Int)->URL{
 }
 private func loadGuestPhoto(_ url:URL,width:Int=1080) async -> UIImage? {
     guard url.host=="cdn.shopify.com",let data=try? await guestBytes(URLRequest(url:guestDisplayURL(url,width:width),timeoutInterval:12),limit:8_000_000,image:true),!Task.isCancelled else{return nil}
-    return guestThumbnail(data)
+    return guestThumbnail(data,max:min(1600,max(540,width)))
 }
 private let guestStyleTerms=["jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","hoodie","sweater","shorts","skirt","jumpsuit","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red"]
 private let affinityBrands=["zara","h&m","banana republic","old navy","uniqlo","gap","adidas","nike","mango","levi's"]

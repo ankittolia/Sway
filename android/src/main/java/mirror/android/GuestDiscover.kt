@@ -89,11 +89,11 @@ private fun guestRequestBytes(url:URL,limit:Int,expectImage:Boolean=false):ByteA
         return conn.inputStream.use{input->val out=ByteArrayOutputStream();val buffer=ByteArray(8192);while(true){val n=input.read(buffer);if(n<0)break;check(out.size()+n<=limit){"Response too large."};out.write(buffer,0,n)};out.toByteArray()}
     }finally{conn.disconnect()}
 }
-private fun guestBitmap(bytes:ByteArray):ImageBitmap {
+private fun guestBitmap(bytes:ByteArray,maxPixels:Int=1600):ImageBitmap {
     val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
     BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
     check(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192){"Invalid image dimensions."}
-    val opts=BitmapFactory.Options().apply{inSampleSize=1;while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>1600)inSampleSize*=2}
+    val opts=BitmapFactory.Options().apply{inSampleSize=1;while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>maxPixels)inSampleSize*=2}
     return requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)).asImageBitmap()
 }
 private suspend fun loadGuestPage(params:Map<String,String>):GuestPage=withContext(Dispatchers.IO){
@@ -122,7 +122,7 @@ private suspend fun guestImageFor(value:String?,width:Int=1080):ImageBitmap?=wit
     if(url.host!="cdn.shopify.com")return@withContext null
     // Preserve the original product link; request a smaller display-only CDN image.
     val displayUrl=if(url.query?.split("&")?.any{it.substringBefore("=") in listOf("width","height","signature","token")}==true || url.ref!=null)url else URL(url.toExternalForm()+(if(url.query==null)"?" else "&")+"width="+width)
-    guestBitmap(guestRequestBytes(displayUrl,8_000_000,expectImage=true))
+    guestBitmap(guestRequestBytes(displayUrl,8_000_000,expectImage=true),maxPixels=width.coerceIn(540,1600))
 }
 // Lightweight local relevance model, not a real-time sales or trends feed.
 private val styleTerms=listOf("jacket","coat","bomber","shirt","tee","t-shirt","pants","trousers","jeans","dress","hoodie","sweater","shorts","skirt","jumpsuit","linen","denim","leather","cotton","wool","oversized","relaxed","slim","classic","graphic","black","white","blue","green","brown","beige","red")
