@@ -18,6 +18,7 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: Sway
+        SwayAccountDeletionEnabled: $(SWAY_ACCOUNT_DELETION_ENABLED)
         SwayAppleSignInEnabled: $(SWAY_APPLE_SIGNIN_ENABLED)
         GIDClientID: $(SWAY_GOOGLE_IOS_CLIENT_ID)
         GIDServerClientID: $(SWAY_GOOGLE_WEB_CLIENT_ID)
@@ -27,6 +28,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mirrorai.prototype
         GENERATE_INFOPLIST_FILE: NO
+        SWAY_ACCOUNT_DELETION_ENABLED: "NO"
         SWAY_APPLE_SIGNIN_ENABLED: "NO"
         SWAY_GOOGLE_IOS_CLIENT_ID: ""
         SWAY_GOOGLE_WEB_CLIENT_ID: ""
