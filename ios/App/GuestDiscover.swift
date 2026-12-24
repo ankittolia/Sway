@@ -207,6 +207,7 @@ struct GuestDiscover:View {
     init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
     @State private var query=""
     @State private var photoRetry=0
+    @State private var swipeAddedSaves:[String:Bool]=[:]
     @State private var category="all"
     @State private var brand=""
     @State private var brandInput=""
@@ -299,14 +300,16 @@ struct GuestDiscover:View {
     }
     private func vote(_ keep:Bool){
         guard !busy,let look else{return}
+        swipeAddedSaves[look.id]=keep && saved[look.id]==nil
         if keep{saved[look.id]=look}
+        if swipeAddedSaves.count>240,let key=swipeAddedSaves.keys.first{swipeAddedSaves.removeValue(forKey:key)}
         tasteHistory.append(GuestTasteVote(id:look.id,tags:guestTasteTags(look),keep:keep));if tasteHistory.count>200{tasteHistory.removeFirst()};persistTaste()
         offset = .zero;index+=1
         if let page{self.page=GuestPage(looks:Array(page.looks.prefix(index+1))+rankGuestLooks(Array(page.looks.dropFirst(index+1)),category:preferredCategory,budget:preferredBudgetCents,history:tasteHistory),cursor:page.cursor)}
         UIImpactFeedbackGenerator(style:.soft).impactOccurred()
         if (page?.looks.count ?? 0)-index <= 3,let cursor=page?.cursor,cursor != attemptedCursor{search(next:true)}
     }
-    private func undoVote(){if index>0{index-=1;if let look{saved.removeValue(forKey:look.id);if let h=tasteHistory.lastIndex(where:{$0.id==look.id}){tasteHistory.remove(at:h)};persistTaste()}}}
+    private func undoVote(){if index>0{index-=1;if let look{if swipeAddedSaves.removeValue(forKey:look.id)==true{saved.removeValue(forKey:look.id)};if let h=tasteHistory.lastIndex(where:{$0.id==look.id}){tasteHistory.remove(at:h)};persistTaste()}}}
     private var activeFilters:GuestFilters{GuestFilters(category:category,brand:brand,shop:shop,color:color,size:size,budget:budget)}
     private var filterSummary:String{
         [category=="all" ? "" : category.capitalized,brand,retailers[shop] ?? shop,size,color,budget.isEmpty ? "" : "≤ USD "+budget].filter{!$0.isEmpty}.joined(separator:" · ")
