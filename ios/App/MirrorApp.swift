@@ -237,6 +237,8 @@ struct SwayView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 heading("Make it yours")
+                Text("Account · Guest").font(.headline)
+                Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.").font(.subheadline).foregroundStyle(.secondary)
                 Picker("Shopping preference",selection:$audience){ForEach(["All","Men","Women"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
                 Text("01 / Full-body photo").font(.headline)
                 Text("Stand in even light with your whole body visible. Your photo stays in this session.")

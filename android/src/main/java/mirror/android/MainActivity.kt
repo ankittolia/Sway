@@ -410,6 +410,8 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Make it yours",fontSize=30.sp,fontFamily=FontFamily.Serif)
+                        Text("Account · Guest",fontWeight=FontWeight.Bold)
+                        Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.",style=MaterialTheme.typography.bodyMedium)
                         Text("Shopping preference")
                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Men","Women").forEach{v->FilterChip(selected=audience==v,onClick={setAudience(v)},label={Text(v)})}}
                         Text("01 / Full-body photo",fontWeight=FontWeight.Bold)
