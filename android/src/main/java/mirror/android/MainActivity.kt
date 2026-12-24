@@ -552,3 +552,37 @@ class MainActivity : ComponentActivity() {
         if(message.isNotEmpty())Text(message)
     }
 }
+
+ // Refresh credentials are encrypted with a non-exportable Android Keystore key.
+private object SwayCredentialVault {
+    private const val alias="sway.account.refresh.v1"
+    private fun key():javax.crypto.SecretKey {
+        val store=java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+        (store.getKey(alias,null) as? javax.crypto.SecretKey)?.let{return it}
+        val generator=javax.crypto.KeyGenerator.getInstance("AES","AndroidKeyStore")
+        generator.init(android.security.keystore.KeyGenParameterSpec.Builder(alias,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build())
+        return generator.generateKey()
+    }
+    private fun file(context:Context)=java.io.File(context.noBackupFilesDir,"sway-account-refresh")
+    @Synchronized fun save(context:Context,token:String){
+        require(token.isNotBlank()&&token.length<=1024)
+        val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,key())
+        val encrypted=cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val target=android.util.AtomicFile(file(context))
+        val stream=target.startWrite()
+        try{stream.write(cipher.iv+encrypted);target.finishWrite(stream)}catch(e:Exception){target.failWrite(stream);throw e}
+    }
+    @Synchronized fun read(context:Context):String?{
+        val target=android.util.AtomicFile(file(context))
+        if(!target.baseFile.exists())return null
+        val bytes=target.readFully()
+        require(bytes.size in 29..2048)
+        val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE,key(),javax.crypto.spec.GCMParameterSpec(128,bytes.copyOfRange(0,12)))
+        return cipher.doFinal(bytes.copyOfRange(12,bytes.size)).toString(Charsets.UTF_8)
+    }
+    @Synchronized fun clear(context:Context){android.util.AtomicFile(file(context)).delete()}
+}
