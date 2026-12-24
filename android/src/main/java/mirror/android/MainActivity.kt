@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
@@ -410,7 +411,7 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Make it yours",fontSize=30.sp,fontFamily=FontFamily.Serif)
-                        Text("Account · Guest",fontWeight=FontWeight.Bold)
+                        SwayEmailAccount()
                         Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.",style=MaterialTheme.typography.bodyMedium)
                         Text("Shopping preference")
                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Men","Women").forEach{v->FilterChip(selected=audience==v,onClick={setAudience(v)},label={Text(v)})}}
@@ -509,3 +510,45 @@ class MainActivity : ComponentActivity() {
 }
 
 
+
+@Composable private fun SwayEmailAccount(){
+    var email by remember{mutableStateOf("")}
+    var code by remember{mutableStateOf("")}
+    var sent by remember{mutableStateOf(false)}
+    var busy by remember{mutableStateOf(false)}
+    var token by remember{mutableStateOf<String?>(null)}
+    var message by remember{mutableStateOf("")}
+    val scope=rememberCoroutineScope()
+    fun submit(){
+        if(busy)return
+        busy=true;message=""
+        scope.launch{
+            try{
+                val verify=sent
+                val payload=org.json.JSONObject().put("email",email.trim())
+                if(verify)payload.put("code",code)
+                val response=withContext(Dispatchers.IO){
+                    val url=java.net.URL("https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/email/"+if(verify)"verify" else "start")
+                    val conn=url.openConnection() as java.net.HttpURLConnection
+                    try{
+                        conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000
+                        conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json")
+                        conn.outputStream.use{it.write(payload.toString().toByteArray(Charsets.UTF_8))}
+                        if(conn.responseCode!=200)throw IllegalStateException("Account service unavailable or code invalid.")
+                        org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+                    }finally{conn.disconnect()}
+                }
+                if(verify){token=response.getString("access_token");code=""}else sent=true
+            }catch(e:CancellationException){throw e}catch(e:Exception){message="Unable to complete sign-in. Please try again later."}finally{busy=false}
+        }
+    }
+    Text(if(token==null)"Account · Guest" else "Account · Signed in",fontWeight=FontWeight.Bold)
+    if(token!=null){Text("Session is temporary. Cloud sync is not connected.");TextButton(onClick={token=null;sent=false;email="";code=""}){Text("Clear local session")}}
+    else{
+        OutlinedTextField(value=email,onValueChange={email=it.take(254)},label={Text("Email address")},singleLine=true,enabled=!sent&&!busy,modifier=Modifier.fillMaxWidth())
+        if(sent)OutlinedTextField(value=code,onValueChange={code=it.filter{c->c in '0'..'9'}.take(6)},label={Text("Verification code")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
+        Button(onClick={submit()},enabled=!busy&&email.contains("@")&&(!sent||code.length==6)){Text(if(busy)"Please wait…" else if(sent)"Verify code" else "Continue with email")}
+        if(sent)TextButton(enabled=!busy,onClick={sent=false;code="";message=""}){Text("Change email or request new code")}
+        if(message.isNotEmpty())Text(message)
+    }
+}
