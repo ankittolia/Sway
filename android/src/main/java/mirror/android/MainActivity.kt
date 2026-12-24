@@ -571,6 +571,41 @@ class MainActivity : ComponentActivity() {
             }catch(e:CancellationException){throw e}catch(e:Exception){message="Unable to complete sign-in. Please try again later."}finally{busy=false}
         }
     }
+    fun googleSignIn(){
+        if(busy || BuildConfig.GOOGLE_WEB_CLIENT_ID.isBlank())return
+        busy=true;message=""
+        scope.launch{
+            try{
+                val random=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
+                val nonce=android.util.Base64.encodeToString(random,android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+                val hashed=java.security.MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
+                val option=com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).setNonce(hashed).build()
+                val request=androidx.credentials.GetCredentialRequest.Builder().addCredentialOption(option).build()
+                val credential=androidx.credentials.CredentialManager.create(context).getCredential(context,request).credential
+                require(credential is androidx.credentials.CustomCredential && credential.type==com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
+                val idToken=com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data).idToken
+                val response=withContext(Dispatchers.IO){
+                    val conn=java.net.URL("https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/google").openConnection() as java.net.HttpURLConnection
+                    try{
+                        conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000
+                        conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json")
+                        val payload=org.json.JSONObject().put("id_token",idToken).put("nonce",nonce)
+                        conn.outputStream.use{it.write(payload.toString().toByteArray(Charsets.UTF_8))}
+                        if(conn.responseCode!=200)throw IllegalStateException()
+                        val result=org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+                        val access=result.getString("access_token")
+                        require(access.isNotBlank())
+                        SwayCredentialVault.save(context,result.getString("refresh_token"))
+                        access
+                    }finally{conn.disconnect()}
+                }
+                token=response;sent=false;email="";code=""
+            }catch(e:CancellationException){throw e}
+            catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){message=""}
+            catch(e:Exception){message="Google sign-in could not be completed. Try again or continue with email."}
+            finally{busy=false}
+        }
+    }
     Text(if(token==null)"Account · Guest" else "Account · Signed in",fontWeight=FontWeight.Bold)
     if(token!=null){
         Text("Cloud sync is not connected.")
@@ -596,6 +631,7 @@ class MainActivity : ComponentActivity() {
         if(message.isNotEmpty())Text(message)
     }
     else{
+        if(BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()&&!sent)OutlinedButton(enabled=!busy,onClick={googleSignIn()},modifier=Modifier.fillMaxWidth()){Text("Continue with Google")}
         OutlinedTextField(value=email,onValueChange={email=it.take(254)},label={Text("Email address")},singleLine=true,enabled=!sent&&!busy,modifier=Modifier.fillMaxWidth())
         if(sent)OutlinedTextField(value=code,onValueChange={code=it.filter{c->c in '0'..'9'}.take(6)},label={Text("Verification code")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
         Button(onClick={submit()},enabled=!busy&&email.contains("@")&&(!sent||code.length==6)){Text(if(busy)"Please wait…" else if(sent)"Verify code" else "Continue with email")}
