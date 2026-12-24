@@ -1,6 +1,6 @@
 // Internal only. Caller must derive userId from verified authentication.
 export async function deletionRecovery(userId,action,env,fetcher=fetch){
-  if(typeof userId!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)||!['begin','read','revoked','finish'].includes(action))throw new Error('Invalid recovery request');
+  if(typeof userId!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)||!['begin','read','claim_revoke','revoked','claim_delete','finish'].includes(action))throw new Error('Invalid recovery request');
   const base=new URL(env.SUPABASE_URL);
   const key=env.SUPABASE_SERVER_KEY;
   if(base.protocol!=='https:'||!base.hostname.endsWith('.supabase.co')||base.username||base.password||base.port||typeof key!=='string'||!key)throw new Error('Recovery unavailable');
@@ -18,6 +18,6 @@ export async function deletionRecovery(userId,action,env,fetcher=fetch){
     raw+=decoder.decode();
   }finally{await reader.cancel();reader.releaseLock();}
   const state=JSON.parse(raw);
-  if(!['requested','revoked','missing','account_exists'].includes(state))throw new Error('Recovery unavailable');
+  if(!['requested','revoking','revoked','deleting','claimed','missing','account_exists'].includes(state))throw new Error('Recovery unavailable');
   return state;
 }

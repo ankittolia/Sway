@@ -454,3 +454,23 @@ test('deletion recovery RPC uses fixed server-only endpoint and validates state'
   await assert.rejects(deletionRecovery(id,'other',env,noCalls));
   await assert.rejects(deletionRecovery(id,'read',{...env,SUPABASE_URL:'https://example.com'},noCalls));
 });
+
+test('Apple deletion orchestration claims steps and fails closed on ambiguous revocation',async()=>{
+  const {completeAppleDeletion}=await import('./apple-deletion.mjs');
+  for(const fail of [false,true]){
+    let state='missing',revocations=0,deletions=0;
+    const recover=async(id,action)=>{
+      if(action==='begin'&&state==='missing')state='requested';
+      if(action==='claim_revoke'&&state==='requested'){state='revoking';return 'claimed';}
+      if(action==='revoked'&&state==='revoking')state='revoked';
+      if(action==='claim_delete'&&state==='revoked'){state='deleting';return 'claimed';}
+      if(action==='finish'&&state==='deleting')state='missing';
+      return state;
+    };
+    const deps={recover,revoke:async()=>{revocations++;if(fail)throw Error('ambiguous');},remove:async()=>{deletions++;}};
+    const input={userId:'verified-id',expectedSubject:'verified-subject',code:'code'};
+    assert.equal(await completeAppleDeletion(input,deps),fail?'assisted':'deleted');
+    assert.equal(revocations,1);assert.equal(deletions,fail?0:1);
+    if(fail){assert.equal(await completeAppleDeletion(input,deps),'assisted');assert.equal(revocations,1);}
+  }
+});
