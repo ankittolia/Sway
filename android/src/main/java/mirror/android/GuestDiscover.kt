@@ -190,7 +190,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     return result
 }
-@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
+@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
@@ -231,7 +231,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         if(busy || (next&&paging))return
         val dollars=budget.trim().toIntOrNull()
         if(!next&&budget.isNotBlank()&&(dollars==null||dollars !in 1..99999)){status="Enter a valid whole-dollar budget.";return}
-        val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to listOf(brand,q.trim().take((120-brand.length-(if(brand.isBlank())0 else 1)).coerceAtLeast(0))).filter{it.isNotBlank()}.joinToString(" "),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
+        val params=if(next)applied+("cursor" to (page?.cursor?:return)) else mapOf("q" to listOf(brand,if(preferredAudience=="All")"" else preferredAudience.lowercase()+" clothing",q.trim()).filter{it.isNotBlank()}.filter{it.isNotBlank()}.joinToString(" ").take(120),"category" to category,"shop" to shop,"color" to color.trim(),"size" to size.trim(),"max_price_cents" to (dollars?.times(100)?.toString()?:""),"limit" to "12")
         if(!next){selectedTry=null;page=null;index=0;photos.clear();unavailable.clear();attemptedCursor=null;scope.launch{gridState.scrollToItem(0)}}
         else attemptedCursor=page?.cursor
         job?.cancel();val id=++generation;busy=!next;paging=next;status=""
@@ -256,7 +256,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             finally{if(generation==id){busy=false;paging=false}}
         }
     }
-    LaunchedEffect(Unit){
+    LaunchedEffect(preferredAudience){
         load()
         while(true){
             delay(30_000)

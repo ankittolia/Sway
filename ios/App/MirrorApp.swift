@@ -11,6 +11,7 @@ struct SwayView: View {
     @State private var session = Session()
     @AppStorage("sway.discovery.v1") private var snapshot = ""
     @AppStorage("sway.light") private var light = false
+    @AppStorage("shopping_audience") private var audience = "All"
     @AppStorage("sway.welcome.seen.v1") private var welcomeSeen = false
     @State private var revision = 0
     @State private var destination = "Discover"
@@ -83,7 +84,7 @@ struct SwayView: View {
         }
         #endif
         .sheet(isPresented:Binding(get:{!welcomeSeen},set:{if !$0{welcomeSeen=true}})){
-            SwayWelcome(initialCategory:category,initialBudget:budget,onSkip:{welcomeSeen=true},onFinish:{c,b in category=c;budget=b;session.updateCategory(value:c);session.updateBudget(cents:Int32(b*100));refresh();welcomeSeen=true})
+            SwayWelcome(audience:$audience,initialCategory:category,initialBudget:budget,onSkip:{welcomeSeen=true},onFinish:{c,b in category=c;budget=b;session.updateCategory(value:c);session.updateBudget(cents:Int32(b*100));refresh();welcomeSeen=true})
                 .presentationDetents([.large]).tint(accent)
         }
         .sheet(isPresented:$filters) {
@@ -99,7 +100,7 @@ struct SwayView: View {
         Group {
                 switch name {
                 case "Discover":
-                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,samplePhoto:$tryOnSamplePhoto) }
+                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredAudience:audience,preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,samplePhoto:$tryOnSamplePhoto) }
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
@@ -236,6 +237,7 @@ struct SwayView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 heading("Make it yours")
+                Picker("Shopping preference",selection:$audience){ForEach(["All","Men","Women"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
                 Text("01 / Full-body photo").font(.headline)
                 Text("Stand in even light with your whole body visible. Your photo stays in this session.")
                 if let preview { Image(uiImage:preview).resizable().scaledToFit().frame(maxHeight:250) }
@@ -287,14 +289,15 @@ private struct GarmentArt: View {
 
 
 private struct SwayWelcome:View {
+    @Binding var audience:String
     @State private var step=0
     @State private var chosen:String
     @State private var budget:Double
     @State private var practiced=""
     let onSkip:()->Void
     let onFinish:(String,Double)->Void
-    init(initialCategory:String,initialBudget:Double,onSkip:@escaping ()->Void,onFinish:@escaping (String,Double)->Void){
-        _chosen=State(initialValue:initialCategory);_budget=State(initialValue:min(250,max(25,initialBudget)));self.onSkip=onSkip;self.onFinish=onFinish
+    init(audience:Binding<String>,initialCategory:String,initialBudget:Double,onSkip:@escaping ()->Void,onFinish:@escaping (String,Double)->Void){
+        _audience=audience;_chosen=State(initialValue:initialCategory);_budget=State(initialValue:min(250,max(25,initialBudget)));self.onSkip=onSkip;self.onFinish=onFinish
     }
     var body:some View{
         ScrollView{
@@ -308,6 +311,7 @@ private struct SwayWelcome:View {
                     Label("Save favorites and build outfits.",systemImage:"heart")
                     Text("No account or body photo needed to browse.").foregroundStyle(.secondary)
                 }else if step==1{
+                    Picker("Shop for",selection:$audience){ForEach(["All","Men","Women"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
                     Text("What would you like to explore?")
                     ForEach(["All","Jackets","Shirts","Pants"],id:\.self){c in Button{chosen=c}label:{HStack{Text(c);Spacer();if chosen==c{Image(systemName:"checkmark.circle.fill")}}}.buttonStyle(.bordered)}
                     Text("Preferred budget: $"+String(Int(budget)))
