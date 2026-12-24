@@ -267,8 +267,8 @@ struct SwayView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 heading("Make it yours")
-                SwayEmailAccount(busy:$accountBusy,token:$accountToken,message:$accountMessage)
-                Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.").font(.subheadline).foregroundStyle(.secondary)
+                SwayEmailAccount(busy:$accountBusy,token:$accountToken,message:$accountMessage,audience:$audience)
+                Text("No account required. Shopping preferences stay on this device unless you choose to sync.").font(.subheadline).foregroundStyle(.secondary)
                 Picker("Shopping preference",selection:$audience){ForEach(["All","Men","Women"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
                 Text("01 / Full-body photo").font(.headline)
                 Text("Stand in even light with your whole body visible. Your photo stays in this session.")
@@ -376,6 +376,9 @@ private struct SwayEmailAccount: View {
     @Binding var busy:Bool
     @Binding var token:String?
     @Binding var message:String
+    @Binding var audience:String
+    @State private var cloudRevision:Int?
+    @State private var cloudAudience:String?
     @State private var job:Task<Void,Never>?
     @State private var appleNonce:String?
     @State private var confirmDeletion=false
@@ -384,7 +387,11 @@ private struct SwayEmailAccount: View {
         VStack(alignment:.leading,spacing:10){
             Text(token == nil ? "Account · Guest":"Account · Signed in").font(.headline)
             if token != nil {
-                Text("Cloud sync is not connected.").font(.caption)
+                Text("Optional cloud shopping preference").font(.caption)
+                Text("Cloud: "+(cloudAudience ?? (cloudRevision == 0 ? "Not set":"Not loaded"))+" · Device: "+audience).font(.caption)
+                Button("Check cloud preference"){syncPreferences(upload:false)}.disabled(busy)
+                Button("Use cloud preference"){if let value=cloudAudience{audience=value}}.disabled(busy || cloudAudience == nil)
+                Button("Save device preference to cloud"){syncPreferences(upload:true)}.disabled(busy || cloudRevision == nil)
                 if Bundle.main.object(forInfoDictionaryKey:"SwayAccountDeletionEnabled") as? String == "YES" {
                     Button("Delete account",role:.destructive){appleDeletionRequired=false;confirmDeletion=true}.disabled(busy)
                     if appleDeletionRequired && Bundle.main.object(forInfoDictionaryKey:"SwayAppleSignInEnabled") as? String == "YES" {
@@ -417,11 +424,40 @@ private struct SwayEmailAccount: View {
                 if sent { Button("Change email or request new code"){sent=false;code="";message=""}.disabled(busy) }
                 if !message.isEmpty {Text(message).font(.caption)}
             }
-        }.onDisappear{code="";sent=false;confirmDeletion=false;appleDeletionRequired=false}
+        }.onChange(of:token){_,_ in cloudRevision=nil;cloudAudience=nil}.onDisappear{code="";sent=false;confirmDeletion=false;appleDeletionRequired=false;cloudRevision=nil;cloudAudience=nil}
         .alert("Permanently delete account?",isPresented:$confirmDeletion){
             Button("Cancel",role:.cancel){}
             Button("Delete permanently",role:.destructive){deleteAccount()}
         } message:{Text("Your account will be deleted. Local shopping preferences remain on this device. This cannot be undone.")}
+    }
+    private func syncPreferences(upload:Bool){
+        guard !busy,let access=token,!upload || cloudRevision != nil else{return}
+        let revision=cloudRevision,local=audience
+        busy=true;message=""
+        job=Task { @MainActor in
+            defer{busy=false}
+            let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
+            defer{session.finishTasksAndInvalidate()}
+            do{
+                var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/preferences")!)
+                request.timeoutInterval=15
+                request.setValue("Bearer "+access,forHTTPHeaderField:"Authorization")
+                if upload,let revision=revision{
+                    request.httpMethod="PUT"
+                    request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                    request.httpBody=try JSONSerialization.data(withJSONObject:["audience":local,"revision":revision])
+                }
+                let (data,response)=try await session.data(for:request)
+                guard token==access else{return}
+                guard let status=(response as? HTTPURLResponse)?.statusCode,[200,409].contains(status),
+                      let row=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                      let next=row["revision"] as? Int,next>=0 else{throw URLError(.badServerResponse)}
+                let remote=row["audience"] as? String
+                guard remote.map({["All","Men","Women"].contains($0)}) ?? (next==0) else{throw URLError(.badServerResponse)}
+                cloudRevision=next;cloudAudience=remote
+                message=status==409 ? "Cloud preferences changed. Review both choices before saving again." : (upload ? "Cloud preference saved.":"Cloud preference loaded.")
+            }catch{cloudRevision=nil;cloudAudience=nil;message="Cloud sync unavailable. Local preferences are unchanged."}
+        }
     }
     private func completeApple(_ result:Result<ASAuthorization,Error>){
         guard let nonce=appleNonce else{return}

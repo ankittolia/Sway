@@ -439,8 +439,8 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Make it yours",fontSize=30.sp,fontFamily=FontFamily.Serif)
-                        SwayEmailAccount(accountToken,accountBusy,accountMessage)
-                        Text("No account required. Shopping preferences stay on this device. Cloud sync is not available yet.",style=MaterialTheme.typography.bodyMedium)
+                        SwayEmailAccount(accountToken,accountBusy,accountMessage,audience,::setAudience)
+                        Text("No account required. Shopping preferences stay on this device unless you choose to sync.",style=MaterialTheme.typography.bodyMedium)
                         Text("Shopping preference")
                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Men","Women").forEach{v->FilterChip(selected=audience==v,onClick={setAudience(v)},label={Text(v)})}}
                         Text("01 / Full-body photo",fontWeight=FontWeight.Bold)
@@ -539,7 +539,7 @@ class MainActivity : ComponentActivity() {
 
 
 
-@Composable private fun SwayEmailAccount(accountToken:MutableState<String?>,accountBusy:MutableState<Boolean>,accountMessage:MutableState<String>){
+@Composable private fun SwayEmailAccount(accountToken:MutableState<String?>,accountBusy:MutableState<Boolean>,accountMessage:MutableState<String>,audience:String,onAudience:(String)->Unit){
     val context=LocalContext.current
     var email by remember{mutableStateOf("")}
     var code by remember{mutableStateOf("")}
@@ -549,6 +549,39 @@ class MainActivity : ComponentActivity() {
     var token by accountToken
     var message by accountMessage
     val scope=rememberCoroutineScope()
+    var cloudRevision by remember(token){mutableStateOf<Int?>(null)}
+    var cloudAudience by remember(token){mutableStateOf<String?>(null)}
+    fun syncPreferences(upload:Boolean){
+        val access=token?:return
+        val revision=cloudRevision
+        if(busy || (upload && revision==null))return
+        busy=true;message=""
+        scope.launch{
+            try{
+                val result=withContext(Dispatchers.IO){
+                    val conn=java.net.URL("https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/preferences").openConnection() as java.net.HttpURLConnection
+                    try{
+                        conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000
+                        conn.setRequestProperty("Authorization","Bearer "+access)
+                        if(upload){
+                            conn.requestMethod="PUT";conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json")
+                            conn.outputStream.use{it.write(org.json.JSONObject().put("audience",audience).put("revision",revision).toString().toByteArray(Charsets.UTF_8))}
+                        }
+                        val status=conn.responseCode
+                        require(status==200 || status==409)
+                        val data=org.json.JSONObject((if(status==409)conn.errorStream else conn.inputStream).bufferedReader().use{it.readText()})
+                        status to data
+                    }finally{conn.disconnect()}
+                }
+                if(token!=access)return@launch
+                val next=result.second.getInt("revision")
+                val remote=if(result.second.isNull("audience"))null else result.second.getString("audience")
+                require(next>=0 && (remote in listOf("All","Men","Women") || (next==0 && remote==null)))
+                cloudRevision=next;cloudAudience=remote
+                message=if(result.first==409)"Cloud preferences changed. Review both choices before saving again." else if(upload)"Cloud preference saved." else "Cloud preference loaded."
+            }catch(e:CancellationException){throw e}catch(e:Exception){cloudRevision=null;cloudAudience=null;message="Cloud sync unavailable. Local preferences are unchanged."}finally{busy=false}
+        }
+    }
     fun submit(){
         if(busy)return
         busy=true;message=""
@@ -609,7 +642,11 @@ class MainActivity : ComponentActivity() {
     }
     Text(if(token==null)"Account · Guest" else "Account · Signed in",fontWeight=FontWeight.Bold)
     if(token!=null){
-        Text("Cloud sync is not connected.")
+        Text("Optional cloud shopping preference")
+        Text("Cloud: "+(cloudAudience?:if(cloudRevision==0)"Not set" else "Not loaded")+" · Device: "+audience)
+        TextButton(onClick={syncPreferences(false)},enabled=!busy){Text("Check cloud preference")}
+        TextButton(onClick={cloudAudience?.let(onAudience)},enabled=!busy && cloudAudience!=null){Text("Use cloud preference")}
+        TextButton(onClick={syncPreferences(true)},enabled=!busy && cloudRevision!=null){Text("Save device preference to cloud")}
         if(BuildConfig.ACCOUNT_DELETION_ENABLED){
             TextButton(enabled=!busy,onClick={confirmDeletion=true}){Text("Delete account",color=MaterialTheme.colorScheme.error)}
             if(confirmDeletion)AlertDialog(onDismissRequest={confirmDeletion=false},title={Text("Permanently delete account?")},text={Text("Your account will be deleted. Local shopping preferences remain on this device. This cannot be undone.")},dismissButton={TextButton(onClick={confirmDeletion=false}){Text("Cancel")}},confirmButton={TextButton(onClick={
