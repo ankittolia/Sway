@@ -127,14 +127,17 @@ export function createCatalog(fetcher,guestTryOnConfigured=()=>false){
     pending=entry;try{return await entry.promise;}finally{if(pending===entry)pending=null;}
   }
   return async (request,env,json,matches)=>{
-    const guest=new URL(request.url).pathname==='/v1/discover';
+    const lookupRequest=new URL(request.url).pathname==='/v1/catalog/lookup';
+    const guest=new URL(request.url).pathname==='/v1/discover'||lookupRequest;
     if(guest ? !guestCatalogConfigured(env) : !catalogConfigured(env))return json(503,{error:'Catalog unavailable. Try again later.'});
     const auth=request.headers.get('authorization')||'';
     if(!guest&&(auth.length>512||!await matches(auth,'Bearer '+env.SWAY_DEV_TOKEN)))return json(401,{error:'Unauthorized'});
     let admitted=false,stage='INPUT';
     try{
       const url=new URL(request.url);if(url.search.length>4096)fail(400,'Query too long');
-      const catalog=parse(url);
+      const ids=lookupRequest?url.searchParams.getAll('id'):null;
+      if(lookupRequest&&(!ids.length||ids.length>20||ids.some(id=>!/^gid:\/\/shopify\/(?:p|Product|ProductVariant)\/[A-Za-z0-9_-]{1,180}$/.test(id))))fail(400,'Invalid lookup identifiers');
+      const catalog=lookupRequest?{ids:[...new Set(ids)],context:{address_country:'US',currency:'USD'}}:parse(url);
       if(guest){
         // Trust the Cloudflare-injected connecting IP, not an app-controlled identifier or X-Forwarded-For.
         const ip=request.headers.get('CF-Connecting-IP');
@@ -153,7 +156,7 @@ export function createCatalog(fetcher,guestTryOnConfigured=()=>false){
       stage='AUTH';
       const accessToken=await token(env);
       stage='SEARCH';
-      const res=await fetcher(CATALOG_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json','User-Agent':PROVIDER_AGENT,Accept:'application/json',Authorization:'Bearer '+accessToken},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE_URL}},catalog}}})});
+      const res=await fetcher(CATALOG_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json','User-Agent':PROVIDER_AGENT,Accept:'application/json',Authorization:'Bearer '+accessToken},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:lookupRequest?'lookup_catalog':'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE_URL}},catalog}}})});
       if(res.status===401)cached=null;
       stage='SEARCH_RESPONSE';
       const data=await responseJson(res,2_000_000);
