@@ -210,7 +210,7 @@ async function accountDelete(request,env,fetcher){
           if(!response.ok)throw new Error('Deletion unconfirmed');
         }
       });
-      return result==='deleted'?json(200,{status:'deleted'}):result==='reauth_required'?json(403,{error:'Apple authorization required'}):json(409,{error:'Account requires assisted deletion'});
+      return result==='deleted'?json(200,{status:'deleted'}):result==='reauth_required'?json(403,{error:'Apple authorization required',code:'apple_authorization_required'}):json(409,{error:'Account requires assisted deletion'});
     }
     if(Object.keys(input).length!==1)return json(400,{error:'Invalid request'});
     // Other unsupported identities remain assisted-only.
