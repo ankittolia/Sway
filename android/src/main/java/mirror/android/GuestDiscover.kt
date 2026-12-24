@@ -328,6 +328,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
         if(accountAccess!=null){
             Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=favoriteSync.enabled,onCheckedChange={favoriteSync.enabled=it});Text("Sync new favorite changes")}
             if(favoriteSync.status.isNotEmpty())Text(favoriteSync.status)
+            if(favoriteSync.enabled && favoriteSync.pendingFailures>0)Button(onClick={favoriteSync.retry(favoriteSyncScope,accountAccess)}){Text("Retry failed changes (${favoriteSync.pendingFailures})")}
         }
         if(showSaved && accountAccess!=null){
             TextButton(enabled=!cloudBusy,onClick={
@@ -736,13 +737,17 @@ internal class GuestFavoriteSync{
     private var access:String?=null
     private val lock=kotlinx.coroutines.sync.Mutex()
     private val jobs=mutableListOf<Job>()
+    private val failed=mutableStateMapOf<String,Boolean>()
+    val pendingFailures:Int get()=failed.size
+    fun retry(scope:kotlinx.coroutines.CoroutineScope,token:String?){failed.toMap().forEach{(id,keep)->enqueue(scope,token,id,keep)}}
     fun reset(next:String?){
         if(access==next)return
         jobs.forEach{it.cancel()};jobs.clear()
-        access=next;enabled=false;status=""
+        access=next;enabled=false;status="";failed.clear()
     }
     fun enqueue(scope:kotlinx.coroutines.CoroutineScope,token:String?,id:String,keep:Boolean){
         if(!enabled||token==null||access!=token)return
+        failed.remove(id)
         jobs.removeAll{it.isCompleted}
         jobs.add(scope.launch{
             try{
@@ -751,9 +756,9 @@ internal class GuestFavoriteSync{
                     ensureActive()
                     if(access!=token)return@launch
                     val ok=withContext(Dispatchers.IO){guestWriteItem(token,id,keep)}
-                    if(access==token)status=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."
+                    if(access==token){if(ok)failed.remove(id) else failed[id]=keep;status=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."}
                 }finally{lock.unlock()}
-            }catch(e:CancellationException){throw e}catch(_:Exception){if(access==token)status="Cloud sync failed. Local change kept."}
+            }catch(e:CancellationException){throw e}catch(_:Exception){if(access==token){failed[id]=keep;status="Cloud sync failed. Local change kept."}}
         })
     }
 }
