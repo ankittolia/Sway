@@ -81,6 +81,29 @@ function configured(env){
   return false;
 }
 // Account tokens are distinct from sample-only beta installation tokens.
+async function accountEmail(request,env,fetcher,verify){
+  const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
+  if(env.SWAY_ACCOUNTS_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY||!env.CATALOG_CLIENT_LIMIT||!env.CATALOG_EDGE_LIMIT)return json(503,{error:'Accounts are not enabled'});
+  const ip=request.headers.get('CF-Connecting-IP');
+  if(!ip||ip.length>64)return json(503,{error:'Account service unavailable'});
+  try{
+    const client=await env.CATALOG_CLIENT_LIMIT.limit({key:'account:'+ip});
+    const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'account-email'});
+    if(!client.success||!edge.success)return json(429,{error:'Please wait before trying again'});
+    if(request.headers.get('Content-Type')?.split(';')[0]!=='application/json')return json(415,{error:'Expected JSON'});
+    const input=JSON.parse(await boundedText(request,2048));
+    const email=typeof input.email==='string'?input.email.trim():'';
+    if(email.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json(400,{error:'Enter a valid email'});
+    if(verify&&(typeof input.code!=='string'||! /^\d{6}$/.test(input.code)))return json(400,{error:'Enter the six-digit code'});
+    const payload=verify?{email,token:input.code,type:'email'}:{email,create_user:true};
+    const res=await fetcher(new URL(verify?'/auth/v1/verify':'/auth/v1/otp',base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{apikey:env.SUPABASE_PUBLIC_KEY,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!res.ok){await res.body?.cancel();return json(res.status===429?429:res.status>=500?503:400,{error:verify?'Code invalid or expired. Request a new code.':'Unable to send code. Try again later.'});}
+    if(!verify){await res.body?.cancel();return json(200,{status:'sent'});}
+    const session=JSON.parse(await boundedText(res,64000));
+    if(typeof session.access_token!=='string'||typeof session.refresh_token!=='string'||typeof session.expires_in!=='number')return json(503,{error:'Account service unavailable'});
+    return json(200,{access_token:session.access_token,refresh_token:session.refresh_token,expires_in:session.expires_in});
+  }catch{return json(503,{error:'Account service unavailable'});}
+}
 async function accountSession(request,env,fetcher){
   const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
   if(env.SWAY_ACCOUNTS_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY)return json(503,{error:'Accounts are not enabled'});
@@ -156,6 +179,8 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher,
   }
   if(request.method==='GET'&&(path==='/v1/catalog/search'||path==='/v1/discover'))return catalog(request,env,json,matches);
   if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),guest_catalog:guestCatalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
+  if(request.method==='POST'&&path==='/v1/account/email/start')return accountEmail(request,env,fetcher,false);
+  if(request.method==='POST'&&path==='/v1/account/email/verify')return accountEmail(request,env,fetcher,true);
   if(path==='/v1/account/session'&&request.method==='GET')return accountSession(request,env,fetcher);
   if(path==='/v1/beta/session'&&request.method==='POST')return enrollGuest(request,env,fetcher);
   const guestCatalogRender=path==='/v1/beta/catalog-try-on';
