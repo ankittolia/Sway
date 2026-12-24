@@ -1,4 +1,5 @@
 import SwiftUI
+import Security
 import PhotosUI
 import UIKit
 import MirrorShared
@@ -386,5 +387,40 @@ private struct SwayEmailAccount: View {
                 }else{sent=true}
             }catch{if !Task.isCancelled{message="Unable to complete sign-in. Please try again later."}}
         }
+    }
+}
+
+ // Device-only Keychain storage; never synchronize refresh credentials to iCloud.
+private enum SwayCredentialVault {
+    private static var query:[String:Any] {
+        [kSecClass as String:kSecClassGenericPassword,
+         kSecAttrService as String:"sway.account.refresh.v1",
+         kSecAttrAccount as String:"refresh"]
+    }
+    static func save(_ token:String) throws {
+        guard !token.isEmpty,token.utf8.count<=1024 else{throw URLError(.cannotDecodeContentData)}
+        let data=Data(token.utf8)
+        let status=SecItemUpdate(query as CFDictionary,[kSecValueData as String:data] as CFDictionary)
+        if status==errSecSuccess{return}
+        guard status==errSecItemNotFound else{throw NSError(domain:NSOSStatusErrorDomain,code:Int(status))}
+        var item=query
+        item[kSecValueData as String]=data
+        item[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let added=SecItemAdd(item as CFDictionary,nil)
+        guard added==errSecSuccess else{throw NSError(domain:NSOSStatusErrorDomain,code:Int(added))}
+    }
+    static func read() throws -> String? {
+        var item=query
+        item[kSecReturnData as String]=true
+        item[kSecMatchLimit as String]=kSecMatchLimitOne
+        var result:CFTypeRef?
+        let status=SecItemCopyMatching(item as CFDictionary,&result)
+        if status==errSecItemNotFound{return nil}
+        guard status==errSecSuccess,let data=result as? Data,let token=String(data:data,encoding:.utf8) else{throw NSError(domain:NSOSStatusErrorDomain,code:Int(status))}
+        return token
+    }
+    static func clear() throws {
+        let status=SecItemDelete(query as CFDictionary)
+        guard status==errSecSuccess || status==errSecItemNotFound else{throw NSError(domain:NSOSStatusErrorDomain,code:Int(status))}
     }
 }
