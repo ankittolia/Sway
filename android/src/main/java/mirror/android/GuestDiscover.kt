@@ -423,7 +423,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 var x by remember(current.id){mutableFloatStateOf(0f)}
                 var dragging by remember(current.id){mutableStateOf(false)}
                 var exiting by remember(current.id){mutableStateOf(false)}
-                val slide by animateFloatAsState(x,if(exiting) androidx.compose.animation.core.tween(180) else spring(),label="guestSlide")
+                val slide by animateFloatAsState(x,if(dragging) androidx.compose.animation.core.snap() else if(exiting) androidx.compose.animation.core.tween(260,easing=androidx.compose.animation.core.FastOutSlowInEasing) else spring(dampingRatio=0.78f,stiffness=420f),label="guestSlide")
                 Box(Modifier.weight(1f).fillMaxWidth()){
                     val next=page?.looks?.getOrNull(index+1)
                     if(next!=null){
@@ -443,7 +443,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                     }
                 Surface(shape=RoundedCornerShape(28.dp),shadowElevation=3.dp,modifier=Modifier.fillMaxSize().pointerInput(current.id,busy){
                             detectHorizontalDragGestures(
-                                onDragStart={if(!exiting){dragging=true;x=0f}},
+                                onDragStart={if(!exiting){x=slide;dragging=true}},
                                 onDragCancel={if(!exiting){dragging=false;x=0f}},
                                 onDragEnd={
                                     val distance=x;val threshold=this.size.width*guestSwipeFraction
@@ -451,7 +451,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                                         if(!busy&&threshold>0&&kotlin.math.abs(distance)>=threshold){
                                             val target=if(distance>0)this.size.width*1.4f else -this.size.width*1.4f
                                             exiting=true;dragging=false;x=target
-                                            scope.launch{delay(190);vote(distance>0)}
+                                            scope.launch{delay(270);if(page?.looks?.getOrNull(index)?.id==current.id)vote(distance>0)}
                                         }else{dragging=false;x=0f}
                                     }
                                 }
