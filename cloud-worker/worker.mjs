@@ -104,21 +104,22 @@ async function accountEmail(request,env,fetcher,verify){
     return json(200,{access_token:session.access_token,refresh_token:session.refresh_token,expires_in:session.expires_in});
   }catch{return json(503,{error:'Account service unavailable'});}
 }
-async function accountGoogle(request,env,fetcher){
+async function accountSocial(request,env,fetcher,provider){
+  const enabled=provider==='google'?env.SWAY_GOOGLE_SIGNIN_ENABLED:env.SWAY_APPLE_SIGNIN_ENABLED;
   const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
-  if(env.SWAY_ACCOUNTS_ENABLED!=='true'||env.SWAY_GOOGLE_SIGNIN_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY||!env.CATALOG_CLIENT_LIMIT||!env.CATALOG_EDGE_LIMIT)return json(503,{error:'Google sign-in is not enabled'});
+  if(env.SWAY_ACCOUNTS_ENABLED!=='true'||enabled!=='true'||!base||!env.SUPABASE_PUBLIC_KEY||!env.CATALOG_CLIENT_LIMIT||!env.CATALOG_EDGE_LIMIT)return json(503,{error:'Social sign-in is not enabled'});
   const ip=request.headers.get('CF-Connecting-IP');
   if(!ip||ip.length>64)return json(503,{error:'Account service unavailable'});
   try{
-    const client=await env.CATALOG_CLIENT_LIMIT.limit({key:'account-google:'+ip});
-    const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'account-google'});
+    const client=await env.CATALOG_CLIENT_LIMIT.limit({key:'account-'+provider+':'+ip});
+    const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'account-'+provider});
     if(!client.success||!edge.success)return json(429,{error:'Please wait before trying again'});
     if(request.headers.get('Content-Type')?.split(';')[0]!=='application/json')return json(415,{error:'Expected JSON'});
     let input;
     try{input=JSON.parse(await boundedText(request,16384));}catch{return json(400,{error:'Invalid request'});}
-    if(typeof input?.id_token!=='string'||input.id_token.length>12000||! /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(input.id_token)||typeof input.nonce!=='string'||! /^[A-Za-z0-9_-]{32,128}$/.test(input.nonce))return json(400,{error:'Invalid Google credential'});
-    const res=await fetcher(new URL('/auth/v1/token?grant_type=id_token',base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{apikey:env.SUPABASE_PUBLIC_KEY,'Content-Type':'application/json'},body:JSON.stringify({provider:'google',id_token:input.id_token,nonce:input.nonce})});
-    if(!res.ok){await res.body?.cancel();return json(res.status===429?429:res.status>=500?503:401,{error:'Google sign-in unavailable'});}
+    if(typeof input?.id_token!=='string'||input.id_token.length>12000||! /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(input.id_token)||typeof input.nonce!=='string'||! /^[A-Za-z0-9_-]{32,128}$/.test(input.nonce))return json(400,{error:'Invalid provider credential'});
+    const res=await fetcher(new URL('/auth/v1/token?grant_type=id_token',base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{apikey:env.SUPABASE_PUBLIC_KEY,'Content-Type':'application/json'},body:JSON.stringify({provider,id_token:input.id_token,nonce:input.nonce})});
+    if(!res.ok){await res.body?.cancel();return json(res.status===429?429:res.status>=500?503:401,{error:'Social sign-in unavailable'});}
     const session=JSON.parse(await boundedText(res,64000));
     if(typeof session.access_token!=='string'||!session.access_token||typeof session.refresh_token!=='string'||!session.refresh_token||typeof session.expires_in!=='number'||session.expires_in<=0)return json(503,{error:'Account service unavailable'});
     return json(200,{access_token:session.access_token,refresh_token:session.refresh_token,expires_in:session.expires_in});
@@ -232,7 +233,8 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher,
   if(request.method==='GET'&&(path==='/'||path==='/health'))return json(200,{status:'ok',service:'sway-cloud-dev',try_on:configured(env),catalog:catalogConfigured(env),guest_catalog:guestCatalogConfigured(env),provider:env.SWAY_PROVIDER||'huggingface'});
   if(request.method==='POST'&&path==='/v1/account/email/start')return accountEmail(request,env,fetcher,false);
   if(request.method==='POST'&&path==='/v1/account/email/verify')return accountEmail(request,env,fetcher,true);
-  if(request.method==='POST'&&path==='/v1/account/google')return accountGoogle(request,env,fetcher);
+  if(request.method==='POST'&&path==='/v1/account/google')return accountSocial(request,env,fetcher,'google');
+  if(request.method==='POST'&&path==='/v1/account/apple')return accountSocial(request,env,fetcher,'apple');
   if(request.method==='POST'&&path==='/v1/account/refresh')return accountLifecycle(request,env,fetcher,false);
   if(request.method==='POST'&&path==='/v1/account/logout')return accountLifecycle(request,env,fetcher,true);
   if(path==='/v1/account/session'&&request.method==='GET')return accountSession(request,env,fetcher);
