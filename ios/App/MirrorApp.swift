@@ -385,7 +385,8 @@ private struct SwayEmailAccount: View {
         }
     }
     @MainActor private func restoreSession() async {
-        guard !busy,token==nil else{return}
+        guard !busy,!swayAccessFresh(token) else{return}
+        token=nil
         busy=true;defer{busy=false}
         do{
             guard let refresh=try SwayCredentialVault.read() else{return}
@@ -461,4 +462,15 @@ private enum SwayCredentialVault {
         let status=SecItemDelete(query as CFDictionary)
         guard status==errSecSuccess || status==errSecItemNotFound else{throw NSError(domain:NSOSStatusErrorDomain,code:Int(status))}
     }
+}
+
+ // Unverified JWT expiry is only a refresh hint; never used to authorize requests.
+private func swayAccessFresh(_ token:String?) -> Bool {
+    guard let token else{return false}
+    let parts=token.split(separator:".")
+    guard parts.count==3 else{return false}
+    var payload=String(parts[1]).replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")
+    payload += String(repeating:"=",count:(4-payload.count%4)%4)
+    guard let data=Data(base64Encoded:payload),let object=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],let expiry=object["exp"] as? Double else{return false}
+    return expiry>Date().timeIntervalSince1970+60
 }
