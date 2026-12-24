@@ -72,6 +72,9 @@ class MainActivity : ComponentActivity() {
     var revision by remember { mutableIntStateOf(0) }
     var destination by remember { mutableStateOf("Discover") }
     val accountToken=remember{mutableStateOf<String?>(null)}
+    val favoriteSync=remember{GuestFavoriteSync()}
+    val favoriteSyncScope=rememberCoroutineScope()
+    LaunchedEffect(accountToken.value){favoriteSync.reset(accountToken.value)}
     val accountBusy=remember{mutableStateOf(false)}
     val accountMessage=remember{mutableStateOf("")}
     LaunchedEffect(Unit){
@@ -269,7 +272,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
-                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredAudience=audience,preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,accountAccess=accountToken.value,samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
+                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredAudience=audience,preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,accountAccess=accountToken.value,favoriteSync=favoriteSync,favoriteSyncScope=favoriteSyncScope,samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
                     "Samples" -> {
                         TextButton(onClick={destination="Discover"}){Text("Back to live discovery")}
                         if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Developer try-on tools",Modifier.weight(1f)); Text("→")}
@@ -427,7 +430,7 @@ class MainActivity : ComponentActivity() {
                             if(activeJob!=null) Text("Clearing discards local results and cancels waiting looks. An already sent request may still finish and count toward your allowance.",fontSize=12.sp)
                         }else Text("AI generation is available only in the development build.")
                     }
-                    "Collection" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,collectionOnly=true,accountAccess=accountToken.value,onExplore={destination="Discover"},samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
+                    "Collection" -> GuestDiscover(onSamples={destination="Samples"},preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,collectionOnly=true,accountAccess=accountToken.value,favoriteSync=favoriteSync,favoriteSyncScope=favoriteSyncScope,onExplore={destination="Discover"},samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
                     "Sample collection" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Your collection",fontSize=30.sp,fontFamily=FontFamily.Serif)
                         if(history.isNotEmpty()) TextButton(onClick={destination="Mirror";selectedResult=history.first();comparison="After"}){Text("View ${history.size} recent try-ons")}

@@ -250,21 +250,8 @@ struct GuestDiscover:View {
     @Binding var samplePhoto:Data?
     let collectionOnly:Bool
     let accountAccess:String?
-    @State private var syncEnabled=false
-    @State private var writeStatus=""
-    @State private var writeJob:Task<Void,Never>?
-    private func syncItem(_ id:String,_ keep:Bool){
-        guard syncEnabled,let access=accountAccess else{return}
-        let previous=writeJob,epoch=cloudGeneration
-        writeJob=Task{@MainActor in
-            await previous?.value
-            guard !Task.isCancelled,cloudGeneration==epoch else{return}
-            do{
-                try await guestWriteItem(access,id,keep)
-                if cloudGeneration==epoch{writeStatus="Cloud collection updated."}
-            }catch{if cloudGeneration==epoch{writeStatus="Cloud conflict or unavailable. Local change kept."}}
-        }
-    }
+    @ObservedObject var favoriteSync:GuestFavoriteSync=GuestFavoriteSync()
+    private func syncItem(_ id:String,_ keep:Bool){favoriteSync.enqueue(accountAccess,id,keep)}
     @State private var cloudJob:Task<Void,Never>?
     @State private var cloudGeneration=UUID()
     @State private var cloudStatus=""
@@ -340,8 +327,8 @@ struct GuestDiscover:View {
         ScrollView{
             VStack(alignment:.leading,spacing:12){
                 if accountAccess != nil{
-                    Toggle("Sync new favorite changes",isOn:$syncEnabled)
-                    if !writeStatus.isEmpty{Text(writeStatus).font(.caption)}
+                    Toggle("Sync new favorite changes",isOn:$favoriteSync.enabled).onAppear{favoriteSync.reset(accountAccess)}
+                    if !favoriteSync.status.isEmpty{Text(favoriteSync.status).font(.caption)}
                 }
                 if showSaved,let access=accountAccess{
                     Button("Restore cloud collection"){
@@ -572,8 +559,8 @@ struct GuestDiscover:View {
                 }
             }
         }
-        .onChange(of:accountAccess){_,_ in cloudGeneration=UUID();writeJob?.cancel();writeJob=nil;syncEnabled=false;writeStatus="";cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus=""}
-        .onDisappear{cloudGeneration=UUID();writeJob?.cancel();writeJob=nil;syncEnabled=false;writeStatus="";cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus="";generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];tasteHistory=[];retailers=[:];localSaved=false}
+        .onChange(of:accountAccess){_,next in favoriteSync.reset(next);cloudGeneration=UUID();cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus=""}
+        .onDisappear{cloudGeneration=UUID();cloudJob?.cancel();cloudJob=nil;cloudBusy=false;cloudStatus="";generation=UUID();work?.cancel();work=nil;busy=false;paging=false;page=nil;index=0;photos=[:];unavailable=[];tasteHistory=[];retailers=[:];localSaved=false}
         .sheet(item:$detail){item in
             GuestProductDetails(item:item,saved:saved[item.id] != nil,onSave:{
                 if saved[item.id] != nil{saved.removeValue(forKey:item.id);syncItem(item.id,false);if let h=tasteHistory.lastIndex(where:{$0.id==item.id && $0.keep}){tasteHistory.remove(at:h)}}
@@ -776,4 +763,28 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
     request.setValue("application/json",forHTTPHeaderField:"Content-Type")
     request.httpBody=try JSONSerialization.data(withJSONObject:["saved":keep,"revision":revision])
     _=try await guestBytes(request,limit:2048)
+}
+
+@MainActor final class GuestFavoriteSync:ObservableObject{
+    @Published var enabled=false
+    @Published var status=""
+    private var access:String?
+    private var epoch=UUID()
+    private var tail:Task<Void,Never>?
+    func reset(_ next:String?){
+        guard access != next else{return}
+        epoch=UUID();tail?.cancel();tail=nil;access=next;enabled=false;status=""
+    }
+    func enqueue(_ token:String?,_ id:String,_ keep:Bool){
+        guard enabled,let token,access==token else{return}
+        let previous=tail,generation=epoch
+        tail=Task{@MainActor [weak self] in
+            await previous?.value
+            guard let self,!Task.isCancelled,self.epoch==generation else{return}
+            do{
+                try await guestWriteItem(token,id,keep)
+                if self.epoch==generation{self.status="Cloud collection updated."}
+            }catch{if self.epoch==generation{self.status="Cloud conflict or unavailable. Local change kept."}}
+        }
+    }
 }

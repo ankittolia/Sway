@@ -191,7 +191,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     return result
 }
-@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,accountAccess:String?=null,onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
+@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,accountAccess:String?=null,favoriteSync:GuestFavoriteSync=remember{GuestFavoriteSync()},favoriteSyncScope:kotlinx.coroutines.CoroutineScope=rememberCoroutineScope(),onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
@@ -200,27 +200,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
     var filters by remember{mutableStateOf(false)};var localSaved by remember{mutableStateOf(false)}
     val latestAccess by rememberUpdatedState(accountAccess)
-    var syncEnabled by remember(accountAccess){mutableStateOf(false)}
-    var writeStatus by remember(accountAccess){mutableStateOf("")}
-    val writeLock=remember{ kotlinx.coroutines.sync.Mutex() }
-    val writeJobs=remember{mutableListOf<Job>()}
-    LaunchedEffect(accountAccess){writeJobs.forEach{it.cancel()};writeJobs.clear()}
-    fun syncItem(id:String,keep:Boolean){
-        val access=accountAccess ?: return
-        if(!syncEnabled)return
-        writeJobs.removeAll{it.isCompleted}
-        writeJobs.add(scope.launch{
-            try{
-                writeLock.lock()
-                try{
-                    ensureActive()
-                    if(latestAccess!=access)return@launch
-                    val ok=withContext(Dispatchers.IO){guestWriteItem(access,id,keep)}
-                    if(latestAccess==access)writeStatus=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."
-                }finally{writeLock.unlock()}
-            }catch(e:CancellationException){throw e}catch(_:Exception){if(latestAccess==access)writeStatus="Cloud sync failed. Local change kept."}
-        })
-    }
+    fun syncItem(id:String,keep:Boolean){favoriteSync.enqueue(favoriteSyncScope,accountAccess,id,keep)}
     var cloudJob by remember{mutableStateOf<Job?>(null)}
     LaunchedEffect(accountAccess){cloudJob?.cancel()}
     var cloudStatus by remember(accountAccess){mutableStateOf("")}
@@ -346,8 +326,8 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null},samplePhoto=samplePhoto,onSamplePhoto=onSamplePhoto)}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(accountAccess!=null){
-            Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=syncEnabled,onCheckedChange={syncEnabled=it});Text("Sync new favorite changes")}
-            if(writeStatus.isNotEmpty())Text(writeStatus)
+            Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=favoriteSync.enabled,onCheckedChange={favoriteSync.enabled=it});Text("Sync new favorite changes")}
+            if(favoriteSync.status.isNotEmpty())Text(favoriteSync.status)
         }
         if(showSaved && accountAccess!=null){
             TextButton(enabled=!cloudBusy,onClick={
@@ -748,4 +728,32 @@ private fun guestWriteItem(access:String,id:String,keep:Boolean):Boolean{
         conn.outputStream.use{it.write(JSONObject().put("saved",keep).put("revision",revision).toString().toByteArray(Charsets.UTF_8))}
         return conn.responseCode==200
     }finally{conn.disconnect()}
+}
+
+internal class GuestFavoriteSync{
+    var enabled by mutableStateOf(false)
+    var status by mutableStateOf("")
+    private var access:String?=null
+    private val lock=kotlinx.coroutines.sync.Mutex()
+    private val jobs=mutableListOf<Job>()
+    fun reset(next:String?){
+        if(access==next)return
+        jobs.forEach{it.cancel()};jobs.clear()
+        access=next;enabled=false;status=""
+    }
+    fun enqueue(scope:kotlinx.coroutines.CoroutineScope,token:String?,id:String,keep:Boolean){
+        if(!enabled||token==null||access!=token)return
+        jobs.removeAll{it.isCompleted}
+        jobs.add(scope.launch{
+            try{
+                lock.lock()
+                try{
+                    ensureActive()
+                    if(access!=token)return@launch
+                    val ok=withContext(Dispatchers.IO){guestWriteItem(token,id,keep)}
+                    if(access==token)status=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."
+                }finally{lock.unlock()}
+            }catch(e:CancellationException){throw e}catch(_:Exception){if(access==token)status="Cloud sync failed. Local change kept."}
+        })
+    }
 }
