@@ -75,10 +75,11 @@ class MainActivity : ComponentActivity() {
     val accountBusy=remember{mutableStateOf(false)}
     val accountMessage=remember{mutableStateOf("")}
     LaunchedEffect(Unit){
-        
-        if(swayAccessFresh(accountToken.value))return@LaunchedEffect
+        while(true){
+        if(!accountBusy.value && !swayAccessFresh(accountToken.value)){
         accountToken.value=null
         accountBusy.value=true
+        accountMessage.value=""
         try{
             accountToken.value=withContext(Dispatchers.IO){
                 val refresh=SwayCredentialVault.read(context) ?: return@withContext null
@@ -92,7 +93,10 @@ class MainActivity : ComponentActivity() {
                     SwayCredentialVault.save(context,result.getString("refresh_token"));result.getString("access_token")
                 }finally{conn.disconnect()}
             }
-        }catch(e:CancellationException){throw e}catch(e:Exception){accountMessage.value="Session could not be restored. Reopen Profile to retry."}finally{accountBusy.value=false}
+        }catch(e:CancellationException){throw e}catch(e:Exception){accountMessage.value="Session could not be restored. Retrying automatically."}finally{accountBusy.value=false}
+        }
+        kotlinx.coroutines.delay(60_000)
+        }
     }
 
     var audience by remember { mutableStateOf(prefs.getString("shopping_audience","All") ?: "All") }
