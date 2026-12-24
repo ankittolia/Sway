@@ -153,7 +153,7 @@ struct BetaTryOn: View {
             Button { generate() } label: { Label("Try it on",systemImage:"sparkles").font(.headline).frame(maxWidth:.infinity,minHeight:40) }.buttonStyle(.borderedProminent)
                 .disabled(busy || person == nil || (catalogId == nil && garment == nil) || !consent || result != nil)
             if busy { ProgressView("Creating your look…"); Button("Cancel and clear images",role:.destructive){clearImages();message="Preview canceled. Server processing may continue."} }
-            if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            if let message { Text(message).font(.footnote).foregroundStyle(.secondary).accessibilityLabel(message) }
             if let result {
                 Text("Your new look").font(.system(size:28,design:.serif))
                 Picker("Preview",selection:$comparison){Text("Before").tag("Before");Text("After").tag("After");Text("Compare").tag("Compare")}.pickerStyle(.segmented)
@@ -214,7 +214,7 @@ struct BetaTryOn: View {
                       (1...2048).contains(width), (1...2048).contains(height),
                       let image=UIImage(data:data) else { throw BetaFailure("Unexpected preview dimensions.") }
                 comparison="After";expanded=false;result=image
-            } catch is CancellationError {} catch { if !Task.isCancelled { message=(error as? BetaFailure)?.errorDescription ?? "Cloud preview unavailable. Try again later." } }
+            } catch is CancellationError {} catch { if !Task.isCancelled { message=((error as? BetaFailure)?.errorDescription ?? "Cloud preview unavailable.") + " Your images are still here. Confirm consent to retry." } }
         }
     }
 }
