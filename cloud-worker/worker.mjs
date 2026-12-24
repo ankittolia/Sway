@@ -175,6 +175,11 @@ async function accountDelete(request,env,fetcher){
     if(!res.ok){await res.body?.cancel();return json(res.status===401||res.status===403?401:503,{error:'Account session unavailable'});}
     const user=JSON.parse(await boundedText(res,64000));
     if(typeof user.id!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(user.id)||user.is_anonymous!==false)return json(401,{error:'Invalid account session'});
+    // Supabase returns the authenticated user's last successful sign-in, not JWT refresh time.
+    // This is an account-level freshness gate, not a session-bound reauthentication proof.
+    const signedIn=typeof user.last_sign_in_at==='string'?Date.parse(user.last_sign_in_at):NaN;
+    const age=Date.now()-signedIn;
+    if(!Number.isFinite(age)||age<0||age>5*60*1000)return json(403,{error:'Sign in again before deleting your account'});
     // Fail closed until Apple token revocation is implemented.
     if(!Array.isArray(user.identities)||!user.identities.length||user.identities.some(i=>!['email','google'].includes(i?.provider)))return json(409,{error:'Account requires assisted deletion'});
     const key=env.SUPABASE_SERVER_KEY;
