@@ -485,3 +485,18 @@ test('Apple deletion gateway remains assisted-only without independent enablemen
     assert.equal(r.status,409);assert.equal(calls,1);
   }
 });
+
+test('Apple deletion requests authorization only after verified identity and recovery state',async()=>{
+  const id='12345678-1234-1234-1234-123456789abc';
+  const bearer='Bearer a.'+Buffer.from(JSON.stringify({sub:id,session_id:'12345678-1234-1234-1234-123456789abd',amr:[{method:'oauth',timestamp:Math.floor(Date.now()/1000)}]})).toString('base64url')+'.c';
+  const config={...accountEnv,SWAY_ACCOUNT_DELETION_ENABLED:'true',SWAY_APPLE_DELETION_ENABLED:'true',SUPABASE_SERVER_KEY:'server_test',APPLE_CLIENT_ID:'client',APPLE_CLIENT_SECRET:'secret'};
+  let calls=0;
+  const r=await createWorker(async(url,init)=>{
+    calls++;
+    if(calls===1)return Response.json({id,is_anonymous:false,last_sign_in_at:new Date().toISOString(),identities:[{provider:'apple',identity_data:{sub:'apple-subject'}}]});
+    assert.equal(String(url),'https://sway-test.supabase.co/rest/v1/rpc/sway_deletion_recovery');
+    assert.deepEqual(JSON.parse(init.body),{p_user_id:id,p_action:'begin'});
+    return Response.json('requested');
+  }).fetch(accountRequest('delete',{confirm:'DELETE'},bearer),config);
+  assert.equal(r.status,403);assert.equal((await r.json()).code,'apple_authorization_required');assert.equal(calls,2);
+});

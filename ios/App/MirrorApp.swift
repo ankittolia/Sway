@@ -379,13 +379,22 @@ private struct SwayEmailAccount: View {
     @State private var job:Task<Void,Never>?
     @State private var appleNonce:String?
     @State private var confirmDeletion=false
+    @State private var appleDeletionRequired=false
     var body: some View {
         VStack(alignment:.leading,spacing:10){
             Text(token == nil ? "Account · Guest":"Account · Signed in").font(.headline)
             if token != nil {
                 Text("Cloud sync is not connected.").font(.caption)
                 if Bundle.main.object(forInfoDictionaryKey:"SwayAccountDeletionEnabled") as? String == "YES" {
-                    Button("Delete account",role:.destructive){confirmDeletion=true}.disabled(busy)
+                    Button("Delete account",role:.destructive){appleDeletionRequired=false;confirmDeletion=true}.disabled(busy)
+                    if appleDeletionRequired && Bundle.main.object(forInfoDictionaryKey:"SwayAppleSignInEnabled") as? String == "YES" {
+                        Text("Authorize Apple to permanently delete this account.").font(.caption)
+                        SignInWithAppleButton(.continue,onRequest:{_ in busy=true},onCompletion:{result in
+                            busy=false
+                            guard appleDeletionRequired,case .success(let authorization)=result,let credential=authorization.credential as? ASAuthorizationAppleIDCredential,let data=credential.authorizationCode,let code=String(data:data,encoding:.utf8),!code.isEmpty else{message="Apple authorization was not completed.";return}
+                            appleDeletionRequired=false;deleteAccount(appleCode:code)
+                        }).signInWithAppleButtonStyle(.black).frame(height:44).disabled(busy)
+                    }
                 }
                 Button("Sign out"){signOut()}.disabled(busy)
                 Button("Clear this device only"){do{try SwayCredentialVault.clear();token=nil;sent=false;email="";code="";message=""}catch{message="Unable to clear session."}}.disabled(busy)
@@ -408,7 +417,7 @@ private struct SwayEmailAccount: View {
                 if sent { Button("Change email or request new code"){sent=false;code="";message=""}.disabled(busy) }
                 if !message.isEmpty {Text(message).font(.caption)}
             }
-        }.onDisappear{code="";sent=false;confirmDeletion=false}
+        }.onDisappear{code="";sent=false;confirmDeletion=false;appleDeletionRequired=false}
         .alert("Permanently delete account?",isPresented:$confirmDeletion){
             Button("Cancel",role:.cancel){}
             Button("Delete permanently",role:.destructive){deleteAccount()}
@@ -485,7 +494,7 @@ private struct SwayEmailAccount: View {
             GIDSignIn.sharedInstance.signOut()
         }
     }
-    private func deleteAccount(){
+    private func deleteAccount(appleCode:String?=nil){
         guard !busy,let access=token else{return}
         busy=true;message=""
         job=Task { @MainActor in
@@ -497,9 +506,11 @@ private struct SwayEmailAccount: View {
                 request.httpMethod="POST";request.timeoutInterval=15
                 request.setValue("Bearer "+access,forHTTPHeaderField:"Authorization")
                 request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-                request.httpBody=try JSONSerialization.data(withJSONObject:["confirm":"DELETE"])
+                var body=["confirm":"DELETE"];if let appleCode=appleCode{body["apple_code"]=appleCode}
+                request.httpBody=try JSONSerialization.data(withJSONObject:body)
                 let (data,response)=try await session.data(for:request)
                 let status=(response as? HTTPURLResponse)?.statusCode
+                if status==403,let object=try? JSONSerialization.jsonObject(with:data) as? [String:Any],object["code"] as? String=="apple_authorization_required"{appleDeletionRequired=true;message="Apple authorization is required to complete deletion.";return}
                 if status==403{message="Sign out, sign in again to the same account, then retry deletion within five minutes.";return}
                 if status==409{message="This account requires assisted deletion. Please contact support.";return}
                 if status==429{message="Please wait before retrying deletion.";return}
