@@ -355,7 +355,8 @@ test('Google and Apple flags cannot enable each other',async()=>{
 
 test('account deletion is gated, requires confirmation and uses verified identity only',async()=>{
   const config={...accountEnv,SWAY_ACCOUNT_DELETION_ENABLED:'true',SUPABASE_SERVER_KEY:'server_test'};
-  const request=(body)=>accountRequest('delete',body,'Bearer a.b.c');
+  const bearer='Bearer a.'+Buffer.from(JSON.stringify({sub:'12345678-1234-1234-1234-123456789abc',session_id:'12345678-1234-1234-1234-123456789abd',amr:[{method:'otp',timestamp:Math.floor(Date.now()/1000)}]})).toString('base64url')+'.c';
+  const request=(body)=>accountRequest('delete',body,bearer);
   assert.equal((await createWorker(noCalls).fetch(request({confirm:'DELETE'}),accountEnv)).status,503);
   assert.equal((await createWorker(noCalls).fetch(request({confirm:'DELETE',id:'other'}),config)).status,400);
   const id='12345678-1234-1234-1234-123456789abc';
@@ -365,7 +366,7 @@ test('account deletion is gated, requires confirmation and uses verified identit
       calls++;
       if(calls===1){
         assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/user');
-        assert.equal(init.headers.Authorization,'Bearer a.b.c');
+        assert.equal(init.headers.Authorization,bearer);
         return Response.json({id,is_anonymous:false,identities:[{provider}],last_sign_in_at:new Date().toISOString()});
       }
       assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/admin/users/'+id);
@@ -385,6 +386,21 @@ test('deletion rejects missing, invalid, future or stale sign-in timestamps',asy
       calls++;assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/user');
       return Response.json({id:'12345678-1234-1234-1234-123456789abc',is_anonymous:false,identities:[{provider:'email'}],last_sign_in_at});
     }).fetch(accountRequest('delete',{confirm:'DELETE'},'Bearer a.b.c'),config);
+    assert.equal(r.status,403);assert.equal(calls,1);
+  }
+});
+
+test('deletion requires recent authentication claims for the verified user session',async()=>{
+  const id='12345678-1234-1234-1234-123456789abc';
+  const config={...accountEnv,SWAY_ACCOUNT_DELETION_ENABLED:'true',SUPABASE_SERVER_KEY:'server_test'};
+  const now=Math.floor(Date.now()/1000);
+  const valid={sub:id,session_id:'12345678-1234-1234-1234-123456789abd',amr:[{method:'otp',timestamp:now}]};
+  for(const claims of [{...valid,sub:'other'},{...valid,session_id:undefined},{...valid,amr:[]},{...valid,amr:[{method:'otp',timestamp:now-600}]},{...valid,amr:[{method:'token_refresh',timestamp:now}]}]){
+    let calls=0;
+    const bearer='Bearer a.'+Buffer.from(JSON.stringify(claims)).toString('base64url')+'.c';
+    const r=await createWorker(async()=>{
+      calls++;return Response.json({id,is_anonymous:false,identities:[{provider:'email'}],last_sign_in_at:new Date().toISOString()});
+    }).fetch(accountRequest('delete',{confirm:'DELETE'},bearer),config);
     assert.equal(r.status,403);assert.equal(calls,1);
   }
 });
