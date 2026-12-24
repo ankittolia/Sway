@@ -303,13 +303,15 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 }
             }
     }
+    val swipeAddedSaves=remember{mutableStateMapOf<String,Boolean>()}
     fun undoVote(){
         if(index<=0)return
         index--;val item=page?.looks?.getOrNull(index)?:return
-        saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h);persistTaste()
+        if(swipeAddedSaves.remove(item.id)==true)saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h);persistTaste()
     }
-    fun vote(keep:Boolean){val item=current?:return;if(keep)saved[item.id]=item
+    fun vote(keep:Boolean){val item=current?:return;swipeAddedSaves[item.id]=keep && item.id !in saved;if(keep)saved[item.id]=item
         tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()
+        if(swipeAddedSaves.size>240){swipeAddedSaves.keys.firstOrNull()?.let{swipeAddedSaves.remove(it)}}
         index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
     detail?.let{item->GuestProductDetails(item,item.id in saved,imageSlots,onClose={detail=null},onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h)}else{saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0)};persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={detail=null;selectedTry=item})}
