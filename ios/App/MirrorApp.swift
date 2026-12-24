@@ -74,6 +74,7 @@ struct SwayView: View {
                 }
             }
         }.padding(.top,8).background(bg.ignoresSafeArea()).tint(accent).preferredColorScheme(light ? .light : .dark)
+        .onChange(of:accountToken){_,next in favoriteSync.reset(next)}
         .task { session.restore(value:snapshot); syncControls(); revision += 1 }
         .task {
             while !Task.isCancelled {
