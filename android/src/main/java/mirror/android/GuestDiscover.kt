@@ -200,6 +200,27 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
     var filters by remember{mutableStateOf(false)};var localSaved by remember{mutableStateOf(false)}
     val latestAccess by rememberUpdatedState(accountAccess)
+    var syncEnabled by remember(accountAccess){mutableStateOf(false)}
+    var writeStatus by remember(accountAccess){mutableStateOf("")}
+    val writeLock=remember{ kotlinx.coroutines.sync.Mutex() }
+    val writeJobs=remember{mutableListOf<Job>()}
+    LaunchedEffect(accountAccess){writeJobs.forEach{it.cancel()};writeJobs.clear()}
+    fun syncItem(id:String,keep:Boolean){
+        val access=accountAccess ?: return
+        if(!syncEnabled)return
+        writeJobs.removeAll{it.isCompleted}
+        writeJobs.add(scope.launch{
+            try{
+                writeLock.lock()
+                try{
+                    ensureActive()
+                    if(latestAccess!=access)return@launch
+                    val ok=withContext(Dispatchers.IO){guestWriteItem(access,id,keep)}
+                    if(latestAccess==access)writeStatus=if(ok)"Cloud collection updated." else "Cloud conflict or unavailable. Local change kept."
+                }finally{writeLock.unlock()}
+            }catch(e:CancellationException){throw e}catch(_:Exception){if(latestAccess==access)writeStatus="Cloud sync failed. Local change kept."}
+        })
+    }
     var cloudJob by remember{mutableStateOf<Job?>(null)}
     LaunchedEffect(accountAccess){cloudJob?.cancel()}
     var cloudStatus by remember(accountAccess){mutableStateOf("")}
@@ -314,16 +335,20 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     fun undoVote(){
         if(index<=0)return
         index--;val item=page?.looks?.getOrNull(index)?:return
-        if(swipeAddedSaves.remove(item.id)==true)saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h);persistTaste()
+        if(swipeAddedSaves.remove(item.id)==true){saved.remove(item.id);syncItem(item.id,false)};val h=tasteHistory.indexOfLast{it.id==item.id};if(h>=0)tasteHistory.removeAt(h);persistTaste()
     }
-    fun vote(keep:Boolean){val item=current?:return;swipeAddedSaves[item.id]=keep && item.id !in saved;if(keep)saved[item.id]=item
+    fun vote(keep:Boolean){val item=current?:return;swipeAddedSaves[item.id]=keep && item.id !in saved;if(keep){saved[item.id]=item;syncItem(item.id,true)}
         tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),keep));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()
         if(swipeAddedSaves.size>240){swipeAddedSaves.keys.firstOrNull()?.let{swipeAddedSaves.remove(it)}}
         index++;page?.let{p->page=GuestPage(p.looks.take(index+1)+rankGuestLooks(p.looks.drop(index+1),preferredCategory,preferredBudgetCents,tasteHistory),p.cursor)}
         haptic.performHapticFeedback(HapticFeedbackType.LongPress);if((page?.looks?.size?:0)-index<=3 && page?.cursor!=null && page?.cursor!=attemptedCursor)load(true)}
-    detail?.let{item->GuestProductDetails(item,item.id in saved,imageSlots,onClose={detail=null},onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h)}else{saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0)};persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={detail=null;selectedTry=item})}
+    detail?.let{item->GuestProductDetails(item,item.id in saved,imageSlots,onClose={detail=null},onSave={if(item.id in saved){saved.remove(item.id);syncItem(item.id,false);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h)}else{saved[item.id]=item;syncItem(item.id,true);tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0)};persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={detail=null;selectedTry=item})}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null},samplePhoto=samplePhoto,onSamplePhoto=onSamplePhoto)}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        if(accountAccess!=null){
+            Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=syncEnabled,onCheckedChange={syncEnabled=it});Text("Sync new favorite changes")}
+            if(writeStatus.isNotEmpty())Text(writeStatus)
+        }
         if(showSaved && accountAccess!=null){
             TextButton(enabled=!cloudBusy,onClick={
                 val access=accountAccess
@@ -371,7 +396,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     outfit.forEach{item->key(item.id){
                         Column(Modifier.weight(1f)){
-                            GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id)},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})
+                            GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id);syncItem(item.id,false)},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})
                         }
                     }}
                 }
@@ -388,7 +413,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 }
             }else{
                 LazyVerticalGrid(columns=GridCells.Fixed(2),modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-                    items(saved.values.toList().asReversed(),key={it.id}){item->GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})}
+                    items(saved.values.toList().asReversed(),key={it.id}){item->GuestGridCard(item,true,imageSlots,onSave={saved.remove(item.id);syncItem(item.id,false);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})}
                 }
             }
 
@@ -444,7 +469,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             if(gridMode){
                 val looks=page?.looks.orEmpty()
                 LazyVerticalGrid(columns=GridCells.Fixed(2),state=gridState,modifier=Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()} else {saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()}},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})}
+                    items(looks,key={it.id}){item->GuestGridCard(item,item.id in saved,imageSlots,onSave={if(item.id in saved){saved.remove(item.id);syncItem(item.id,false);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h);persistTaste()} else {saved[item.id]=item;syncItem(item.id,true);tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0);persistTaste()}},onShop={runCatching{uri.openUri(item.link)}},onTry={selectedTry=item},onDetails={detail=item})}
                     if(busy || paging) item(span={GridItemSpan(maxLineSpan)}){GuestLoadingBar(if(paging)"Finding more looks…" else "Finding your next looks…")}
                     if(busy&&looks.isEmpty())items(4){GuestLoadingCard(showDetails=true)}
                     if(!busy&&!paging) item(span={GridItemSpan(maxLineSpan)}){
@@ -708,4 +733,19 @@ private fun guestCloudIds(access:String):Set<String>{
         }finally{conn.disconnect()}
     }while(cursor!=null)
     return ids
+}
+
+private fun guestWriteItem(access:String,id:String,keep:Boolean):Boolean{
+    val url=URL(guestOrigin+"/v1/account/collection/item?"+guestQuery(mapOf("item" to id)))
+    val current=JSONObject(guestRequestBytes(url,2048,access=access).toString(Charsets.UTF_8))
+    val revision=current.getInt("revision")
+    if(current.getBoolean("saved")==keep)return true
+    val conn=url.openConnection() as HttpURLConnection
+    try{
+        conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=15000;conn.useCaches=false
+        conn.requestMethod="PUT";conn.doOutput=true
+        conn.setRequestProperty("Authorization","Bearer "+access);conn.setRequestProperty("Content-Type","application/json")
+        conn.outputStream.use{it.write(JSONObject().put("saved",keep).put("revision",revision).toString().toByteArray(Charsets.UTF_8))}
+        return conn.responseCode==200
+    }finally{conn.disconnect()}
 }
