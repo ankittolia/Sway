@@ -353,7 +353,9 @@ private struct SwayEmailAccount: View {
             Text(token == nil ? "Account · Guest":"Account · Signed in").font(.headline)
             if token != nil {
                 Text("Cloud sync is not connected.").font(.caption)
-                Button("Clear local session"){do{try SwayCredentialVault.clear();token=nil;sent=false;email="";code=""}catch{message="Unable to clear session."}}
+                Button("Sign out"){signOut()}.disabled(busy)
+                Button("Clear this device only"){do{try SwayCredentialVault.clear();token=nil;sent=false;email="";code="";message=""}catch{message="Unable to clear session."}}.disabled(busy)
+                if !message.isEmpty {Text(message).font(.caption)}
             } else {
                 TextField("Email address",text:$email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(sent || busy)
                 if sent { TextField("Verification code",text:$code).textContentType(.oneTimeCode).keyboardType(.numberPad).textFieldStyle(.roundedBorder).disabled(busy) }
@@ -362,6 +364,24 @@ private struct SwayEmailAccount: View {
                 if !message.isEmpty {Text(message).font(.caption)}
             }
         }.task{await restoreSession()}.onDisappear{job?.cancel();job=nil;busy=false;token=nil;code="";sent=false}
+    }
+    private func signOut(){
+        guard !busy,let access=token else{return}
+        busy=true;message=""
+        job=Task { @MainActor in
+            defer{if !Task.isCancelled{busy=false}}
+            let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
+            defer{session.finishTasksAndInvalidate()}
+            do{
+                var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/logout")!)
+                request.httpMethod="POST";request.timeoutInterval=15
+                request.setValue("Bearer "+access,forHTTPHeaderField:"Authorization")
+                let (_,response)=try await session.data(for:request)
+                guard (response as? HTTPURLResponse)?.statusCode==200 else{throw URLError(.badServerResponse)}
+                try SwayCredentialVault.clear()
+                token=nil;sent=false;email="";code=""
+            }catch{if !Task.isCancelled{message="Sign-out could not be confirmed. Try again or clear this device."}}
+        }
     }
     @MainActor private func restoreSession() async {
         guard !busy,token==nil else{return}
