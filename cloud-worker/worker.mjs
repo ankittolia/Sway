@@ -180,6 +180,17 @@ async function accountDelete(request,env,fetcher){
     const signedIn=typeof user.last_sign_in_at==='string'?Date.parse(user.last_sign_in_at):NaN;
     const age=Date.now()-signedIn;
     if(!Number.isFinite(age)||age<0||age>5*60*1000)return json(403,{error:'Sign in again before deleting your account'});
+    // Only inspect claims after the provider has validated this exact bearer token.
+    // AMR timestamps describe authentication, unlike iat which changes on refresh.
+    let claims;
+    try{
+      const payload=auth.slice(7).split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+      claims=JSON.parse(atob(payload));
+    }catch{return json(403,{error:'Sign in again before deleting your account'});}
+    const now=Math.floor(Date.now()/1000);
+    const fresh=Array.isArray(claims?.amr)&&claims.amr.some(entry=>
+      ['otp','oauth'].includes(entry?.method)&&Number.isInteger(entry.timestamp)&&entry.timestamp<=now&&entry.timestamp>=now-300);
+    if(claims?.sub!==user.id||typeof claims.session_id!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claims.session_id)||!fresh)return json(403,{error:'Sign in again before deleting your account'});
     // Fail closed until Apple token revocation is implemented.
     if(!Array.isArray(user.identities)||!user.identities.length||user.identities.some(i=>!['email','google'].includes(i?.provider)))return json(409,{error:'Account requires assisted deletion'});
     const key=env.SUPABASE_SERVER_KEY;
