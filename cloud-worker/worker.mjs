@@ -156,6 +156,34 @@ async function accountLifecycle(request,env,fetcher,logout){
     return json(200,{access_token:session.access_token,refresh_token:session.refresh_token,expires_in:session.expires_in});
   }catch{return json(503,{error:'Account service unavailable'});}
 }
+async function accountDelete(request,env,fetcher){
+  const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
+  if(env.SWAY_ACCOUNTS_ENABLED!=='true'||env.SWAY_ACCOUNT_DELETION_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY||!env.SUPABASE_SERVER_KEY||!env.CATALOG_CLIENT_LIMIT||!env.CATALOG_EDGE_LIMIT)return json(503,{error:'Account deletion is not enabled'});
+  const auth=request.headers.get('Authorization')||'';
+  if(auth.length>8192||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth))return json(401,{error:'Invalid account session'});
+  const ip=request.headers.get('CF-Connecting-IP');
+  if(!ip||ip.length>64)return json(503,{error:'Account service unavailable'});
+  try{
+    const client=await env.CATALOG_CLIENT_LIMIT.limit({key:'account-delete:'+ip});
+    const edge=await env.CATALOG_EDGE_LIMIT.limit({key:'account-delete'});
+    if(!client.success||!edge.success)return json(429,{error:'Please wait before trying again'});
+    if(request.headers.get('Content-Type')?.split(';')[0]!=='application/json')return json(415,{error:'Expected JSON'});
+    let input;
+    try{input=JSON.parse(await boundedText(request,1024));}catch{return json(400,{error:'Invalid request'});}
+    if(input?.confirm!=='DELETE'||Object.keys(input).length!==1)return json(400,{error:'Explicit confirmation required'});
+    const res=await fetcher(new URL('/auth/v1/user',base),{redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:auth,apikey:env.SUPABASE_PUBLIC_KEY}});
+    if(!res.ok){await res.body?.cancel();return json(res.status===401||res.status===403?401:503,{error:'Account session unavailable'});}
+    const user=JSON.parse(await boundedText(res,64000));
+    if(typeof user.id!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(user.id)||user.is_anonymous!==false)return json(401,{error:'Invalid account session'});
+    // Fail closed until Apple token revocation is implemented.
+    if(!Array.isArray(user.identities)||!user.identities.length||user.identities.some(i=>!['email','google'].includes(i?.provider)))return json(409,{error:'Account requires assisted deletion'});
+    const key=env.SUPABASE_SERVER_KEY;
+    const deleted=await fetcher(new URL('/auth/v1/admin/users/'+user.id,base),{method:'DELETE',redirect:'error',signal:AbortSignal.timeout(10000),headers:{apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})}});
+    await deleted.body?.cancel();
+    if(!deleted.ok)return json(503,{error:'Account deletion could not be confirmed'});
+    return json(200,{status:'deleted'});
+  }catch{return json(503,{error:'Account deletion could not be confirmed'});}
+}
 async function accountSession(request,env,fetcher){
   const base=checkedURL(env.SUPABASE_URL,'.supabase.co');
   if(env.SWAY_ACCOUNTS_ENABLED!=='true'||!base||!env.SUPABASE_PUBLIC_KEY)return json(503,{error:'Accounts are not enabled'});
@@ -234,6 +262,7 @@ export function createWorker(fetcher=fetch){const catalog=createCatalog(fetcher,
   if(request.method==='POST'&&path==='/v1/account/email/start')return accountEmail(request,env,fetcher,false);
   if(request.method==='POST'&&path==='/v1/account/email/verify')return accountEmail(request,env,fetcher,true);
   if(request.method==='POST'&&path==='/v1/account/google')return accountSocial(request,env,fetcher,'google');
+  if(request.method==='POST'&&path==='/v1/account/delete')return accountDelete(request,env,fetcher);
   if(request.method==='POST'&&path==='/v1/account/apple')return accountSocial(request,env,fetcher,'apple');
   if(request.method==='POST'&&path==='/v1/account/refresh')return accountLifecycle(request,env,fetcher,false);
   if(request.method==='POST'&&path==='/v1/account/logout')return accountLifecycle(request,env,fetcher,true);
