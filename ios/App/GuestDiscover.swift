@@ -433,7 +433,7 @@ struct GuestDiscover:View {
                                 Link(destination:look.link){Text("Shop").frame(maxWidth:.infinity,minHeight:28)}.buttonStyle(.bordered)
                             }
                         }.padding(6).background(.background,in:RoundedRectangle(cornerRadius:28)).shadow(color:.black.opacity(0.10),radius:8,y:3).contentShape(Rectangle())
-                            .simultaneousGesture(DragGesture(minimumDistance:20).onChanged{v in
+                            .simultaneousGesture(DragGesture(minimumDistance:10).onChanged{v in
                                         guard !busy && !exiting else{return}
                                         offset=abs(v.translation.width)>abs(v.translation.height)*1.25 ? CGSize(width:v.translation.width,height:0) : .zero
                                     }.onEnded{v in
@@ -443,13 +443,13 @@ struct GuestDiscover:View {
                                             let keep=v.translation.width>0
                                             if reduceMotion{vote(keep)}else{
                                                 exiting=true
-                                                withAnimation(.easeOut(duration:0.18)){offset=CGSize(width:viewport.size.width*(keep ? 1.4 : -1.4),height:0)}
+                                                withAnimation(.timingCurve(0.2,0.75,0.3,1,duration:0.26)){offset=CGSize(width:viewport.size.width*(keep ? 1.4 : -1.4),height:0)}
                                                 Task { @MainActor in
-                                                    try? await Task.sleep(for:.milliseconds(190))
-                                                    vote(keep);exiting=false
+                                                    try? await Task.sleep(for:.milliseconds(270))
+                                                    if self.look?.id == look.id {vote(keep)};exiting=false
                                                 }
                                             }
-                                        }else{withAnimation(reduceMotion ? nil:.spring()){offset = .zero}}
+                                        }else{withAnimation(reduceMotion ? nil:.spring(response:0.32,dampingFraction:0.78)){offset = .zero}}
                                     })
                             .offset(x:reduceMotion ? 0:offset.width).rotationEffect(.degrees(reduceMotion ? 0:Double(max(-18,min(18,offset.width/max(1,viewport.size.width)*12)))))
                         }
