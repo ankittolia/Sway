@@ -490,9 +490,9 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                 }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
-                    TextButton(enabled=!busy&&!exiting&&index>0,onClick={undoVote()}){Text("↶ Undo")}
-                    OutlinedButton(enabled=!busy&&!exiting,onClick={vote(false)}){Text("✕ Pass")}
-                    Button(enabled=!busy&&!exiting,onClick={vote(true)}){Text("♥ Like")}
+                    TextButton(enabled=!busy&&!exiting&&index>0,onClick={undoVote()},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Undo last swipe"}){Text("↶ Undo")}
+                    OutlinedButton(enabled=!busy&&!exiting,onClick={vote(false)},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Pass this look"}){Text("✕ Pass")}
+                    Button(enabled=!busy&&!exiting,onClick={vote(true)},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Like and save this look"}){Text("♥ Like")}
                 }
             }else if(busy || paging){GuestLoadingCard(showDetails=true)}else{Text(if(status.isBlank())"No matching looks" else status);Button(onClick={if(page?.cursor!=null)load(true)else load()},modifier=Modifier.fillMaxWidth()){Text(if(page?.cursor!=null)"More looks" else "Try again")};if(index>0)TextButton(onClick={undoVote()}){Text("Undo last choice")}}
             if(status.isNotBlank()&&current!=null)Text(status)
