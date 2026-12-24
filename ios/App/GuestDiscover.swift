@@ -79,11 +79,12 @@ private func guestThumbnail(_ bytes:Data,max:Int=1600)->UIImage? {
           let cg=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:max] as CFDictionary) else{return nil}
     return UIImage(cgImage:cg)
 }
-private func guestPage(params:[String:String]) async throws -> GuestPage{
-    var url=URLComponents(string:guestOrigin+"/v1/discover")!
-    url.queryItems=params.filter{!$0.value.isEmpty}.map{URLQueryItem(name:$0.key,value:$0.value)}
+private func guestPage(params:[String:String],lookupIds:[String]=[],access:String?=nil) async throws -> GuestPage{
+    var url=URLComponents(string:guestOrigin+(lookupIds.isEmpty ? "/v1/discover":"/v1/catalog/lookup"))!
+    url.queryItems=lookupIds.isEmpty ? params.filter{!$0.value.isEmpty}.map{URLQueryItem(name:$0.key,value:$0.value)} : lookupIds.map{URLQueryItem(name:"id",value:$0)}
     guard let endpoint=url.url else{throw GuestFailure(message:"Invalid search.")}
-    let request=URLRequest(url:endpoint,timeoutInterval:25)
+    var request=URLRequest(url:endpoint,timeoutInterval:25)
+    if let access{request.setValue("Bearer "+access,forHTTPHeaderField:"Authorization")}
     let data=try await guestBytes(request,limit:2_000_000)
     guard let root=try JSONSerialization.jsonObject(with:data) as? [String:Any],root["source"] as? String=="shopify",let products=root["products"] as? [[String:Any]] else{throw GuestFailure(message:"Unexpected catalog source.")}
     var looks:[GuestLook]=[];var seen=Set<String>()
@@ -332,10 +333,21 @@ struct GuestDiscover:View {
                             do{
                                 let ids=try await guestCloudIds(access)
                                 guard !Task.isCancelled,cloudGeneration==restoreGeneration else{return}
-                                let now=Date()
-                                let matches=(page?.looks ?? []).filter{ids.contains($0.id) && !$0.metadataExpired(at:now)}
-                                for item in matches{saved[item.id]=item.withoutExpiredPrice(at:now)}
-                                cloudStatus="\(matches.count) of \(ids.count) cloud favorites matched current listings. Other items are not restored yet."
+                                let productIds=Array(Set(ids.compactMap{ id -> String? in
+                                    guard let range=id.range(of:"^gid://shopify/(?:p|Product|ProductVariant)/[A-Za-z0-9_-]{1,180}(?=:)",options:.regularExpression) else{return nil}
+                                    return String(id[range])
+                                })).sorted()
+                                var restored:[String:GuestLook]=[:]
+                                for start in stride(from:0,to:productIds.count,by:20){
+                                    try await Task.sleep(nanoseconds:600_000_000)
+                                    let batch=Array(productIds[start..<min(start+20,productIds.count)])
+                                    let result=try await guestPage(params:[:],lookupIds:batch,access:access)
+                                    guard !Task.isCancelled,cloudGeneration==restoreGeneration else{return}
+                                    for item in result.looks where ids.contains(item.id){restored[item.id]=item}
+                                }
+                                guard !Task.isCancelled,cloudGeneration==restoreGeneration else{return}
+                                for item in restored.values{saved[item.id]=item}
+                                cloudStatus="\(restored.count) of \(ids.count) cloud favorites matched current listings. Other items are not restored yet."
                             }catch{if !Task.isCancelled && cloudGeneration==restoreGeneration{cloudStatus="Cloud collection unavailable. Local looks unchanged."}}
                         }
                     }.disabled(cloudBusy)
