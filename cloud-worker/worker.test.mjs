@@ -531,3 +531,22 @@ test('cloud saved item rejects stale writes without overwriting another device',
  }).fetch(req(),config);
  assert.equal(r.status,409);assert.deepEqual(await r.json(),{saved:true,revision:2});
 });
+
+test('cloud collection pages active identifiers without a total collection cap',async()=>{
+ const id='12345678-1234-1234-1234-123456789abc';
+ const config={...accountEnv,SWAY_COLLECTION_ENABLED:'true',SUPABASE_SERVER_KEY:'server_test'};
+ let calls=0;
+ const req=new Request('https://worker.test/v1/account/collection?after=previous',{headers:{Authorization:'Bearer a.b.c','CF-Connecting-IP':'192.0.2.1'}});
+ const response=await createWorker(async(url)=>{
+  if(++calls===1)return Response.json({id,is_anonymous:false});
+  const u=new URL(url);
+  assert.equal(u.searchParams.get('user_id'),'eq.'+id);
+  assert.equal(u.searchParams.get('saved'),'eq.true');
+  assert.equal(u.searchParams.get('item_id'),'gt.previous');
+  assert.equal(u.searchParams.get('limit'),'101');
+  return Response.json(Array.from({length:101},(_,i)=>({item_id:'product-'+String(i).padStart(3,'0'),revision:1})));
+ }).fetch(req,config);
+ assert.equal(response.status,200);
+ const result=await response.json();
+ assert.equal(result.items.length,100);assert.equal(result.next_cursor,'product-099');
+});
