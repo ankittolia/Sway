@@ -499,7 +499,11 @@ private struct SwayEmailAccount: View {
                 request.setValue("application/json",forHTTPHeaderField:"Content-Type")
                 request.httpBody=try JSONSerialization.data(withJSONObject:["confirm":"DELETE"])
                 let (data,response)=try await session.data(for:request)
-                guard (response as? HTTPURLResponse)?.statusCode==200,
+                let status=(response as? HTTPURLResponse)?.statusCode
+                if status==403{message="Sign out, sign in again to the same account, then retry deletion within five minutes.";return}
+                if status==409{message="This account requires assisted deletion. Please contact support.";return}
+                if status==429{message="Please wait before retrying deletion.";return}
+                guard status==200,
                       let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],
                       object["status"] as? String=="deleted" else{throw URLError(.badServerResponse)}
                 token=nil;sent=false;email="";code=""
