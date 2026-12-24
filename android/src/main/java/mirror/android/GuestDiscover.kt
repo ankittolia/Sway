@@ -190,7 +190,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     return result
 }
-@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
+@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,accountAccess:String?=null,onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
     var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
     var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
@@ -198,7 +198,11 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     val brands=remember{mutableStateListOf("Adidas","Abercrombie & Fitch","American Eagle","ASOS","Banana Republic","Calvin Klein","Carhartt","COS","Diesel","Everlane","Fossil","Gap","Guess","H&M","Hugo Boss","J.Crew","Levi’s","Lululemon","Mango","Michael Kors","Nike","Old Navy","Patagonia","Polo Ralph Lauren","Puma","Reebok","Tommy Hilfiger","Uniqlo","Urban Outfitters","Versace","Zara")}
     var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
     var filters by remember{mutableStateOf(false)};var localSaved by remember{mutableStateOf(false)}
+    var cloudIds by remember(accountAccess){mutableStateOf<Set<String>>(emptySet())}
+    var cloudStatus by remember(accountAccess){mutableStateOf("")}
+    var cloudBusy by remember(accountAccess){mutableStateOf(false)}
     val showSaved=collectionOnly||localSaved
+
     var gridMode by remember{mutableStateOf(false)};val gridState=rememberLazyGridState()
     val imageSlots=remember{Semaphore(4)}
     var page by remember{mutableStateOf<GuestPage?>(null)};var applied by remember{mutableStateOf<Map<String,String>>(emptyMap())}
@@ -317,6 +321,20 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     detail?.let{item->GuestProductDetails(item,item.id in saved,imageSlots,onClose={detail=null},onSave={if(item.id in saved){saved.remove(item.id);val h=tasteHistory.indexOfLast{it.id==item.id&&it.keep};if(h>=0)tasteHistory.removeAt(h)}else{saved[item.id]=item;tasteHistory.add(GuestTasteVote(item.id,item.tasteTags(),true));if(tasteHistory.size>200)tasteHistory.removeAt(0)};persistTaste()},onShop={runCatching{uri.openUri(item.link)}},onTry={detail=null;selectedTry=item})}
     selectedTry?.let{item->key(item.id){GuestCatalogMirror(item,onClose={selectedTry=null},samplePhoto=samplePhoto,onSamplePhoto=onSamplePhoto)}}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        if(showSaved && accountAccess!=null){
+            TextButton(enabled=!cloudBusy,onClick={
+                scope.launch{
+                    cloudBusy=true
+                    try{
+                        val ids=withContext(Dispatchers.IO){guestCloudIds(accountAccess)}
+                        cloudIds=ids
+                        page?.looks.orEmpty().filter{it.id in ids && !it.metadataExpired(System.currentTimeMillis())}.forEach{saved[it.id]=it}
+                        cloudStatus="Cloud identifiers loaded. Matching live listings restored."
+                    }catch(e:CancellationException){throw e}catch(_:Exception){cloudStatus="Cloud collection unavailable. Local looks unchanged."}finally{cloudBusy=false}
+                }
+            }){Text("Restore cloud collection")}
+            if(cloudStatus.isNotEmpty())Text(cloudStatus)
+        }
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(showSaved)"Your collection" else if(gridMode)"Discover" else "For you",fontFamily=FontFamily.Serif,fontSize=30.sp,modifier=Modifier.weight(1f));TextButton(onClick={if(collectionOnly)onExplore() else localSaved=!localSaved}){Text(if(showSaved)"Back to looks" else "♥ Collection (${saved.size})")}}
         
         if(showSaved){
@@ -654,4 +672,23 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
             Text("Check current price and availability at the retailer.",style=MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+private fun guestCloudIds(access:String):Set<String>{
+    val ids=mutableSetOf<String>();var cursor:String?=null
+    do{
+        val url=URL(guestOrigin+"/v1/account/collection"+(cursor?.let{"?"+guestQuery(mapOf("after" to it))}?:""))
+        val conn=url.openConnection() as HttpURLConnection
+        try{
+            conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=15000;conn.useCaches=false
+            conn.setRequestProperty("Authorization","Bearer "+access)
+            check(conn.responseCode==200)
+            val bytes=conn.inputStream.use{input->val out=ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;check(out.size()+n<=200000);out.write(buf,0,n)};out.toByteArray()}
+            val root=JSONObject(String(bytes,Charsets.UTF_8));val rows=root.getJSONArray("items")
+            for(i in 0 until rows.length())ids.add(rows.getJSONObject(i).getString("id"))
+            val next=if(root.isNull("next_cursor"))null else root.getString("next_cursor")
+            check(next==null||next!=cursor);cursor=next
+        }finally{conn.disconnect()}
+    }while(cursor!=null)
+    return ids
 }
