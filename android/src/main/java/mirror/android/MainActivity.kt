@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
                             Text("You can change these anytime.",color=muted)}
                         else->{Text("Practice on a sample jacket")
                             Surface(color=panel,shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth().pointerInput(Unit){
-                                detectHorizontalDragGestures(onDragStart={practiceDrag=0f},onDragCancel={practiceDrag=0f},onDragEnd={if(kotlin.math.abs(practiceDrag)>size.width*0.65f)practiced=if(practiceDrag>0)"Saved" else "Passed";practiceDrag=0f}){change,amount->change.consume();practiceDrag+=amount}
+                                detectHorizontalDragGestures(onDragStart={practiceDrag=0f},onDragCancel={practiceDrag=0f},onDragEnd={if(kotlin.math.abs(practiceDrag)>=size.width*0.65f){practiced=if(practiceDrag>0)"Saved" else "Passed";haptic.performHapticFeedback(HapticFeedbackType.LongPress)};practiceDrag=0f}){change,amount->change.consume();practiceDrag+=amount}
                             }){Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){
                                 SwayIcon("spark",accent,Modifier.size(48.dp))
                                 Text("Classic jacket")
