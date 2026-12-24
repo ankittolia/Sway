@@ -71,11 +71,11 @@ private data class GuestFilters(val category:String="all",val brand:String="",va
 private data class GuestPage(val looks:List<GuestLook>, val cursor:String?)
 private fun guestSafeHttps(value:String):URL? = runCatching { URL(value).takeIf { it.protocol=="https" && it.userInfo==null && it.port==-1 && it.host.isNotBlank() && value.length<=4096 } }.getOrNull()
 private fun guestQuery(params:Map<String,String>)=params.filterValues { it.isNotBlank() }.entries.joinToString("&"){(k,v)->URLEncoder.encode(k,"UTF-8")+"="+URLEncoder.encode(v,"UTF-8")}
-private fun guestRequestBytes(url:URL,limit:Int,expectImage:Boolean=false):ByteArray {
+private fun guestRequestBytes(url:URL,limit:Int,expectImage:Boolean=false,access:String?=null):ByteArray {
     val conn=url.openConnection() as HttpURLConnection
     try {
         conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=if(expectImage) 12000 else 25000
-        conn.useCaches=false;conn.setRequestProperty("Cache-Control","no-store")
+        conn.useCaches=false;conn.setRequestProperty("Cache-Control","no-store");if(access!=null)conn.setRequestProperty("Authorization","Bearer "+access)
         when(conn.responseCode){
             200->Unit
             401->error("Catalog unavailable. Try again.")
@@ -96,8 +96,9 @@ private fun guestBitmap(bytes:ByteArray,maxPixels:Int=1600):ImageBitmap {
     val opts=BitmapFactory.Options().apply{inSampleSize=1;while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>maxPixels)inSampleSize*=2}
     return requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)).asImageBitmap()
 }
-private suspend fun loadGuestPage(params:Map<String,String>):GuestPage=withContext(Dispatchers.IO){
-    val root=JSONObject(guestRequestBytes(URL("$guestOrigin/v1/discover?"+guestQuery(params)),2_000_000).toString(Charsets.UTF_8))
+private suspend fun loadGuestPage(params:Map<String,String>,lookupIds:List<String> = emptyList(),access:String?=null):GuestPage=withContext(Dispatchers.IO){
+    val endpoint=if(lookupIds.isEmpty())"$guestOrigin/v1/discover?"+guestQuery(params) else "$guestOrigin/v1/catalog/lookup?"+lookupIds.joinToString("&"){"id="+URLEncoder.encode(it,"UTF-8")}
+    val root=JSONObject(guestRequestBytes(URL(endpoint),2_000_000,access=access).toString(Charsets.UTF_8))
     check(root.optString("source")=="shopify"){"Unexpected catalog source."}
     val products=root.getJSONArray("products");val looks=mutableListOf<GuestLook>()
     for(i in 0 until minOf(products.length(),20)){
@@ -332,8 +333,19 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                         val ids=withContext(Dispatchers.IO){guestCloudIds(access)}
                         ensureActive()
                         if(latestAccess!=access)return@launch
-                        page?.looks.orEmpty().filter{it.id in ids && !it.metadataExpired(System.currentTimeMillis())}.forEach{saved[it.id]=it}
-                        val matched=page?.looks.orEmpty().count{it.id in ids && !it.metadataExpired(System.currentTimeMillis())}
+                        val restored=mutableMapOf<String,GuestLook>()
+                        val productIds=ids.mapNotNull{Regex("^gid://shopify/(?:p|Product|ProductVariant)/[A-Za-z0-9_-]{1,180}(?=:)").find(it)?.value}.distinct()
+                        for(batch in productIds.chunked(20)){
+                            delay(600)
+                            val result=loadGuestPage(emptyMap(),batch,access)
+                            ensureActive()
+                            if(latestAccess!=access)return@launch
+                            result.looks.filter{it.id in ids}.forEach{restored[it.id]=it}
+                        }
+                        ensureActive()
+                        if(latestAccess!=access)return@launch
+                        restored.values.forEach{saved[it.id]=it}
+                        val matched=restored.size
                         cloudStatus="$matched of ${ids.size} cloud favorites matched current listings. Other items are not restored yet."
                     }catch(e:CancellationException){throw e}catch(_:Exception){cloudStatus="Cloud collection unavailable. Local looks unchanged."}finally{cloudBusy=false}
                 }
