@@ -774,21 +774,23 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
     private var access:String?
     private var epoch=UUID()
     private var tail:Task<Void,Never>?
+    private var latest:[String:UUID]=[:]
     func reset(_ next:String?){
         guard access != next else{return}
-        epoch=UUID();tail?.cancel();tail=nil;access=next;enabled=false;status="";failed=[:]
+        epoch=UUID();tail?.cancel();tail=nil;access=next;enabled=false;status="";failed=[:];latest=[:]
     }
     func enqueue(_ token:String?,_ id:String,_ keep:Bool){
         guard enabled,let token,access==token else{return}
+        let version=UUID();latest[id]=version
         failed.removeValue(forKey:id)
         let previous=tail,generation=epoch
         tail=Task{@MainActor [weak self] in
             await previous?.value
-            guard let self,!Task.isCancelled,self.epoch==generation else{return}
+            guard let self,!Task.isCancelled,self.epoch==generation,self.latest[id]==version else{return}
             do{
                 try await guestWriteItem(token,id,keep)
-                if self.epoch==generation{self.failed.removeValue(forKey:id);self.status="Cloud collection updated."}
-            }catch{if self.epoch==generation{self.failed[id]=keep;self.status="Cloud conflict or unavailable. Local change kept."}}
+                if self.epoch==generation && self.latest[id]==version{self.latest.removeValue(forKey:id);self.failed.removeValue(forKey:id);self.status="Cloud collection updated."}
+            }catch{if self.epoch==generation && self.latest[id]==version{self.latest.removeValue(forKey:id);self.failed[id]=keep;self.status="Cloud conflict or unavailable. Local change kept."}}
         }
     }
 }
