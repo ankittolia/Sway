@@ -243,3 +243,69 @@ test('guest retailer render is gated, consented, quota-protected and cannot use 
     assert.equal((await worker.fetch(await catalogRequest({path,auth:invite}),env)).status,({unauthorized:401,paused:503,limit:429})[decision]);assert.equal(denied.length,1);assert.match(denied[0],/sway_reserve_beta_try_on$/);
   }
 });
+
+const accountEnv={SWAY_ACCOUNTS_ENABLED:'true',SUPABASE_URL:'https://sway-test.supabase.co',SUPABASE_PUBLIC_KEY:'public_test',CATALOG_CLIENT_LIMIT:{limit:async()=>({success:true})},CATALOG_EDGE_LIMIT:{limit:async()=>({success:true})}};
+function accountRequest(path,body,auth){
+  const headers={'CF-Connecting-IP':'203.0.113.1'};
+  if(body!==undefined)headers['Content-Type']='application/json';
+  if(auth)headers.Authorization=auth;
+  return new Request('https://sway.test/v1/account/'+path,{method:path==='session'?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)});
+}
+test('account endpoints disabled by default without upstream calls',async()=>{
+  for(const [path,body] of [['email/start',{email:'a@example.com'}],['email/verify',{email:'a@example.com',code:'123456'}],['refresh',{refresh_token:'old'}],['logout'],['session']]){
+    const r=await createWorker(noCalls).fetch(accountRequest(path,body,'Bearer a.b.c'),{...accountEnv,SWAY_ACCOUNTS_ENABLED:'false'});
+    assert.equal(r.status,503);assert.equal(r.headers.get('Cache-Control'),'no-store');
+  }
+});
+test('account invalid input and rate limits never reach provider',async()=>{
+  let calls=0;const w=createWorker(async()=>{calls++;throw Error('unexpected upstream')});
+  for(const [path,body,auth,status] of [['email/start',{email:'bad'},null,400],['email/verify',{email:'a@example.com',code:'bad'},null,400],['refresh',{refresh_token:'bad token'},null,400],['logout',undefined,'Bearer bad',401],['logout',{},'Bearer a.b.c',400],['session',undefined,'Bearer bad',401]]){
+    assert.equal((await w.fetch(accountRequest(path,body,auth),accountEnv)).status,status);
+  }
+  assert.equal((await w.fetch(accountRequest('refresh',{refresh_token:'old'}),{...accountEnv,CATALOG_EDGE_LIMIT:{limit:async()=>({success:false})}})).status,429);
+  assert.equal(calls,0);
+});
+test('email OTP and verification forward only expected fields',async()=>{
+  for(const verify of [false,true]){
+    let calls=0;
+    const w=createWorker(async(url,init)=>{
+      calls++;assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/'+(verify?'verify':'otp'));
+      assert.equal(init.headers.apikey,'public_test');assert.equal(init.redirect,'error');
+      assert.deepEqual(JSON.parse(init.body),verify?{email:'a@example.com',token:'123456',type:'email'}:{email:'a@example.com',create_user:true});
+      return Response.json({access_token:'a.b.c',refresh_token:'rotated',expires_in:3600,private_field:'omit'});
+    });
+    const r=await w.fetch(accountRequest('email/'+(verify?'verify':'start'),{email:'a@example.com',code:'123456',extra:'omit'}),accountEnv);
+    assert.equal(r.status,200);assert.equal(calls,1);assert.equal(r.headers.get('Cache-Control'),'no-store');
+    assert.deepEqual(await r.json(),verify?{access_token:'a.b.c',refresh_token:'rotated',expires_in:3600}:{status:'sent'});
+  }
+});
+test('refresh rotates credentials and distinguishes transient from invalid session',async()=>{
+  for(const [upstream,status] of [[200,200],[400,401],[401,401],[429,429],[503,503]]){
+    const w=createWorker(async(url,init)=>{
+      assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/token?grant_type=refresh_token');
+      assert.deepEqual(JSON.parse(init.body),{refresh_token:'old'});assert.equal(init.headers.Authorization,undefined);
+      return Response.json({access_token:'a.b.c',refresh_token:'rotated',expires_in:3600,extra:'omit'},{status:upstream});
+    });
+    const r=await w.fetch(accountRequest('refresh',{refresh_token:'old'}),accountEnv);
+    assert.equal(r.status,status);assert.equal(r.headers.get('Cache-Control'),'no-store');
+    if(status===200)assert.deepEqual(await r.json(),{access_token:'a.b.c',refresh_token:'rotated',expires_in:3600});
+  }
+});
+test('logout forwards bearer and no body; session excludes anonymous users',async()=>{
+  const w=createWorker(async(url,init)=>{
+    assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/logout?scope=local');
+    assert.equal(init.headers.Authorization,'Bearer a.b.c');assert.equal(init.body,undefined);
+    return new Response(null,{status:204});
+  });
+  const r=await w.fetch(accountRequest('logout',undefined,'Bearer a.b.c'),accountEnv);
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'signed_out'});
+  const id='12345678-1234-1234-1234-123456789abc';
+  for(const anonymous of [false,true]){
+    const res=await createWorker(async(url,init)=>{
+      assert.equal(String(url),'https://sway-test.supabase.co/auth/v1/user');assert.equal(init.headers.Authorization,'Bearer a.b.c');
+      return Response.json({id,is_anonymous:anonymous,email:'private@example.com'});
+    }).fetch(accountRequest('session',undefined,'Bearer a.b.c'),accountEnv);
+    assert.equal(res.status,anonymous?401:200);
+    if(!anonymous)assert.deepEqual(await res.json(),{id});
+  }
+});
