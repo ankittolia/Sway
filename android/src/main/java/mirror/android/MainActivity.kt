@@ -512,6 +512,7 @@ class MainActivity : ComponentActivity() {
 
 
 @Composable private fun SwayEmailAccount(){
+    val context=LocalContext.current
     var email by remember{mutableStateOf("")}
     var code by remember{mutableStateOf("")}
     var sent by remember{mutableStateOf(false)}
@@ -519,6 +520,23 @@ class MainActivity : ComponentActivity() {
     var token by remember{mutableStateOf<String?>(null)}
     var message by remember{mutableStateOf("")}
     val scope=rememberCoroutineScope()
+    LaunchedEffect(Unit){
+        busy=true
+        try{
+            token=withContext(Dispatchers.IO){
+                val refresh=SwayCredentialVault.read(context) ?: return@withContext null
+                val conn=java.net.URL("https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/refresh").openConnection() as java.net.HttpURLConnection
+                try{
+                    conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000;conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json")
+                    conn.outputStream.use{it.write(org.json.JSONObject().put("refresh_token",refresh).toString().toByteArray(Charsets.UTF_8))}
+                    if(conn.responseCode==401){SwayCredentialVault.clear(context);return@withContext null}
+                    if(conn.responseCode!=200)throw IllegalStateException()
+                    val result=org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+                    SwayCredentialVault.save(context,result.getString("refresh_token"));result.getString("access_token")
+                }finally{conn.disconnect()}
+            }
+        }catch(e:CancellationException){throw e}catch(e:Exception){message="Session could not be restored. Reopen Profile to retry."}finally{busy=false}
+    }
     fun submit(){
         if(busy)return
         busy=true;message=""
@@ -538,12 +556,12 @@ class MainActivity : ComponentActivity() {
                         org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
                     }finally{conn.disconnect()}
                 }
-                if(verify){token=response.getString("access_token");code=""}else sent=true
+                if(verify){withContext(Dispatchers.IO){SwayCredentialVault.save(context,response.getString("refresh_token"))};token=response.getString("access_token");code=""}else sent=true
             }catch(e:CancellationException){throw e}catch(e:Exception){message="Unable to complete sign-in. Please try again later."}finally{busy=false}
         }
     }
     Text(if(token==null)"Account · Guest" else "Account · Signed in",fontWeight=FontWeight.Bold)
-    if(token!=null){Text("Session is temporary. Cloud sync is not connected.");TextButton(onClick={token=null;sent=false;email="";code=""}){Text("Clear local session")}}
+    if(token!=null){Text("Cloud sync is not connected.");TextButton(enabled=!busy,onClick={scope.launch{try{withContext(Dispatchers.IO){SwayCredentialVault.clear(context)};token=null;sent=false;email="";code=""}catch(e:CancellationException){throw e}catch(e:Exception){message="Unable to clear session."}}}){Text("Clear local session")}}
     else{
         OutlinedTextField(value=email,onValueChange={email=it.take(254)},label={Text("Email address")},singleLine=true,enabled=!sent&&!busy,modifier=Modifier.fillMaxWidth())
         if(sent)OutlinedTextField(value=code,onValueChange={code=it.filter{c->c in '0'..'9'}.take(6)},label={Text("Verification code")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
