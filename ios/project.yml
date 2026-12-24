@@ -2,15 +2,33 @@ name: Mirror
 options:
   deploymentTarget:
     iOS: '17.0'
+packages:
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: 9.0.0
 targets:
   Mirror:
     type: application
     platform: iOS
     sources: [App]
+    dependencies:
+      - package: GoogleSignIn
+        product: GoogleSignIn
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Sway
+        GIDClientID: $(SWAY_GOOGLE_IOS_CLIENT_ID)
+        GIDServerClientID: $(SWAY_GOOGLE_WEB_CLIENT_ID)
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [$(SWAY_GOOGLE_REVERSED_CLIENT_ID)]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mirrorai.prototype
-        GENERATE_INFOPLIST_FILE: YES
+        GENERATE_INFOPLIST_FILE: NO
+        SWAY_GOOGLE_IOS_CLIENT_ID: ""
+        SWAY_GOOGLE_WEB_CLIENT_ID: ""
+        SWAY_GOOGLE_REVERSED_CLIENT_ID: sway-google-unconfigured
         INFOPLIST_KEY_CFBundleDisplayName: Sway
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         FRAMEWORK_SEARCH_PATHS: '$(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)'
