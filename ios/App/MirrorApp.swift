@@ -378,11 +378,15 @@ private struct SwayEmailAccount: View {
     @Binding var message:String
     @State private var job:Task<Void,Never>?
     @State private var appleNonce:String?
+    @State private var confirmDeletion=false
     var body: some View {
         VStack(alignment:.leading,spacing:10){
             Text(token == nil ? "Account · Guest":"Account · Signed in").font(.headline)
             if token != nil {
                 Text("Cloud sync is not connected.").font(.caption)
+                if Bundle.main.object(forInfoDictionaryKey:"SwayAccountDeletionEnabled") as? String == "YES" {
+                    Button("Delete account",role:.destructive){confirmDeletion=true}.disabled(busy)
+                }
                 Button("Sign out"){signOut()}.disabled(busy)
                 Button("Clear this device only"){do{try SwayCredentialVault.clear();token=nil;sent=false;email="";code="";message=""}catch{message="Unable to clear session."}}.disabled(busy)
                 if !message.isEmpty {Text(message).font(.caption)}
@@ -404,7 +408,11 @@ private struct SwayEmailAccount: View {
                 if sent { Button("Change email or request new code"){sent=false;code="";message=""}.disabled(busy) }
                 if !message.isEmpty {Text(message).font(.caption)}
             }
-        }.onDisappear{code="";sent=false}
+        }.onDisappear{code="";sent=false;confirmDeletion=false}
+        .alert("Permanently delete account?",isPresented:$confirmDeletion){
+            Button("Cancel",role:.cancel){}
+            Button("Delete permanently",role:.destructive){deleteAccount()}
+        } message:{Text("Your account will be deleted. Local shopping preferences remain on this device. This cannot be undone.")}
     }
     private func completeApple(_ result:Result<ASAuthorization,Error>){
         guard let nonce=appleNonce else{return}
@@ -475,6 +483,29 @@ private struct SwayEmailAccount: View {
                 token=access;sent=false;email="";code=""
             }catch{if !Task.isCancelled{message="Google sign-in could not be completed. Continue with email or try again."}}
             GIDSignIn.sharedInstance.signOut()
+        }
+    }
+    private func deleteAccount(){
+        guard !busy,let access=token else{return}
+        busy=true;message=""
+        job=Task { @MainActor in
+            defer{busy=false}
+            let session=URLSession(configuration:.ephemeral,delegate:SwayAccountNoRedirect(),delegateQueue:nil)
+            defer{session.finishTasksAndInvalidate()}
+            do{
+                var request=URLRequest(url:URL(string:"https://late-lab-917csway-api-dev.ankit-tolia.workers.dev/v1/account/delete")!)
+                request.httpMethod="POST";request.timeoutInterval=15
+                request.setValue("Bearer "+access,forHTTPHeaderField:"Authorization")
+                request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                request.httpBody=try JSONSerialization.data(withJSONObject:["confirm":"DELETE"])
+                let (data,response)=try await session.data(for:request)
+                guard (response as? HTTPURLResponse)?.statusCode==200,
+                      let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                      object["status"] as? String=="deleted" else{throw URLError(.badServerResponse)}
+                token=nil;sent=false;email="";code=""
+                try SwayCredentialVault.clear()
+                message="Account deleted."
+            }catch{message="Deletion or local cleanup could not be confirmed. Please contact support."}
         }
     }
     private func signOut(){
