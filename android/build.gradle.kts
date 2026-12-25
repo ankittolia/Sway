@@ -1,6 +1,6 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose") }
 android {
- namespace = "mirror.android"; compileSdk = 36
+ namespace = "mirror.android"; compileSdk { version = release(37) { minorApiLevel = 1 } }
  defaultConfig { applicationId = "mirror.android"; minSdk = 26; targetSdk = 36; versionCode = 2; versionName = "0.2" }
  buildFeatures { compose = true; buildConfig = true }
  val googleClientId = providers.gradleProperty("swayGoogleWebClientId").orElse("").get()
