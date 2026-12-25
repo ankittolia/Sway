@@ -1,4 +1,4 @@
-plugins { id("com.android.application"); kotlin("android"); id("org.jetbrains.kotlin.plugin.compose") }
+plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose") }
 android {
  namespace = "mirror.android"; compileSdk = 36
  defaultConfig { applicationId = "mirror.android"; minSdk = 26; targetSdk = 36; versionCode = 2; versionName = "0.2" }
@@ -8,7 +8,7 @@ android {
  defaultConfig { buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleClientId\""); buildConfigField("boolean", "ACCOUNT_DELETION_ENABLED", providers.gradleProperty("swayAccountDeletionEnabled").orElse("false").get().toBoolean().toString()) }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
-kotlin { jvmToolchain(17) }
+
 dependencies {
  implementation(project(":shared"))
  implementation("androidx.credentials:credentials:1.5.0")
