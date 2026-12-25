@@ -23,7 +23,7 @@ jobs:
           java-version: '17'
       - run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
       - run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.1" "build-tools;36.0.0"
       - run: bash gradlew :android:assembleDebug :android:testDebugUnitTest --no-daemon
   ios:
     runs-on: macos-15
