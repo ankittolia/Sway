@@ -205,7 +205,7 @@ struct GuestDiscover:View {
     var preferredAudience:String="All"
     var preferredCategory:String="All"
     var preferredBudgetCents:Int=15000
-    init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,accountAccess:String?=nil,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.accountAccess=accountAccess;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
+    init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,accountAccess:String?=nil,favoriteSync:GuestFavoriteSync,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.accountAccess=accountAccess;self.favoriteSync=favoriteSync;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
     @State private var query=""
     @State private var photoRetry=0
     @State private var swipeAddedSaves:[String:Bool]=[:]
@@ -250,7 +250,7 @@ struct GuestDiscover:View {
     @Binding var samplePhoto:Data?
     let collectionOnly:Bool
     let accountAccess:String?
-    @ObservedObject var favoriteSync:GuestFavoriteSync=GuestFavoriteSync()
+    @ObservedObject var favoriteSync:GuestFavoriteSync
     private func syncItem(_ id:String,_ keep:Bool){favoriteSync.enqueue(accountAccess,id,keep)}
     @State private var cloudJob:Task<Void,Never>?
     @State private var cloudGeneration=UUID()
