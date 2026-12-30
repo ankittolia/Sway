@@ -454,7 +454,7 @@ struct GuestDiscover:View {
                                         Label(keep ? "LIKE":"PASS",systemImage:keep ? "heart.fill":"xmark")
                                             .font(.title2.bold()).foregroundStyle(.white).padding(.horizontal,20).padding(.vertical,12)
                                             .background(keep ? Color(red:0.09,green:0.40,blue:0.28) : Color(red:0.62,green:0.19,blue:0.29),in:RoundedRectangle(cornerRadius:20))
-                                            .padding(16).opacity(min(1,abs(offset.width)/80)).accessibilityHidden(true)
+                                            .padding(16).opacity(min(1.0, abs(Double(offset.width)) / 80.0)).accessibilityHidden(true)
                                     }
                                 }.clipShape(RoundedRectangle(cornerRadius:20))
                                     .contentShape(Rectangle())
