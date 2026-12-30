@@ -191,13 +191,13 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
     }
     return result
 }
-@Composable internal fun GuestDiscover(onSamples:()->Unit,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,accountAccess:String?=null,favoriteSync:GuestFavoriteSync,favoriteSyncScope:kotlinx.coroutines.CoroutineScope=rememberCoroutineScope(),onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
+@Composable internal fun GuestDiscover(onSamples:()->Unit,initialQuery:String="",initialBudget:String="",preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:androidx.compose.runtime.snapshots.SnapshotStateMap<String,GuestLook> = remember{mutableStateMapOf()},collectionOnly:Boolean=false,accountAccess:String?=null,favoriteSync:GuestFavoriteSync,favoriteSyncScope:kotlinx.coroutines.CoroutineScope=rememberCoroutineScope(),onExplore:()->Unit={},samplePhoto:ImageBitmap?=null,onSamplePhoto:(ImageBitmap?)->Unit={}){
     val scope=rememberCoroutineScope();val uri=LocalUriHandler.current;val haptic=LocalHapticFeedback.current
-    var q by remember{mutableStateOf("")};var category by remember{mutableStateOf("all")}
+    var q by remember{mutableStateOf(initialQuery)};var category by remember{mutableStateOf("all")}
     var brand by remember{mutableStateOf("")};var brandInput by remember{mutableStateOf("")}
     var draft by remember{mutableStateOf(GuestFilters())}
     val brands=remember{mutableStateListOf("Adidas","Abercrombie & Fitch","American Eagle","ASOS","Banana Republic","Calvin Klein","Carhartt","COS","Diesel","Everlane","Fossil","Gap","Guess","H&M","Hugo Boss","J.Crew","Levi’s","Lululemon","Mango","Michael Kors","Nike","Old Navy","Patagonia","Polo Ralph Lauren","Puma","Reebok","Tommy Hilfiger","Uniqlo","Urban Outfitters","Versace","Zara")}
-    var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf("")}
+    var shop by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var size by remember{mutableStateOf("")};var budget by remember{mutableStateOf(initialBudget)}
     var filters by remember{mutableStateOf(false)};var localSaved by remember{mutableStateOf(false)}
     val latestAccess by rememberUpdatedState(accountAccess)
     fun syncItem(id:String,keep:Boolean){favoriteSync.enqueue(favoriteSyncScope,accountAccess,id,keep)}
