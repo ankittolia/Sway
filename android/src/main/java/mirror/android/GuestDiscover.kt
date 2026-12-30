@@ -775,9 +775,9 @@ internal class GuestFavoriteSync(private val context:android.content.Context){
     }
     fun enqueue(scope:kotlinx.coroutines.CoroutineScope,token:String?,id:String,keep:Boolean){
         if(!enabled||token==null||access!=token)return
+        val version=++sequence;val generation=epoch;latest[id]=version
         journal[id]=keep
         if(!persist()){failed[id]=keep;status="Could not save pending change on device.";return}
-        val version=++sequence;val generation=epoch;latest[id]=version
         failed.remove(id)
         jobs.removeAll{it.isCompleted}
         jobs.add(scope.launch{

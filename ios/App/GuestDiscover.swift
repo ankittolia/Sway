@@ -829,9 +829,9 @@ private func guestWriteItem(_ access:String,_ id:String,_ keep:Bool) async throw
     }
     func enqueue(_ token:String?,_ id:String,_ keep:Bool){
         guard enabled,let token,access==token else{return}
+        let version=UUID();latest[id]=version
         journal[id]=keep
         guard persist() else{failed[id]=keep;status="Could not save pending change on device.";return}
-        let version=UUID();latest[id]=version
         failed.removeValue(forKey:id)
         let previous=tail,generation=epoch
         tail=Task{@MainActor [weak self] in
