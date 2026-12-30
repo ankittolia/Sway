@@ -27,6 +27,10 @@ struct SwayView: View {
     @State private var category = "All"
     @State private var budget = 150.0
     @State private var query = ""
+    @State private var stylistQuery = ""
+    @State private var stylistBudget = "150"
+    @State private var discoverySeed = ""
+    @State private var discoveryBudget = ""
     @State private var photo: PhotosPickerItem?
     @State private var preview: UIImage?
     @State private var photoError = false
@@ -131,13 +135,24 @@ struct SwayView: View {
         Group {
                 switch name {
                 case "Discover":
-                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},preferredAudience:audience,preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,accountAccess:accountToken,favoriteSync:favoriteSync,samplePhoto:$tryOnSamplePhoto) }
+                    if showSamples { discovery } else { GuestDiscover(onSamples:{showSamples=true},initialQuery:discoverySeed,initialBudget:discoveryBudget,preferredAudience:audience,preferredCategory:category,preferredBudgetCents:Int(budget*100),saved:$retailerFavorites,accountAccess:accountToken,favoriteSync:favoriteSync,samplePhoto:$tryOnSamplePhoto) }
                 case "Stylist":
                     VStack(alignment:.leading,spacing:18) {
                         heading("Your personal stylist")
-                        Text("Search the local sample edit. AI conversation is not connected yet.")
-                        searchField
-                        Button("Explore matches") { destination = "Discover" }.buttonStyle(.borderedProminent)
+                        Text("Tell us what you want to wear. Explore real retailer matches with guided shopping.")
+                        ForEach(["Weekend casual","Office essentials","Dinner date","Vacation clothing"],id:\.self){ suggestion in
+                            Button(suggestion){stylistQuery=suggestion}.buttonStyle(.bordered)
+                        }
+                        TextField("Occasion or clothing keywords",text:$stylistQuery).textFieldStyle(.roundedBorder)
+                        TextField("Maximum price per item (USD)",text:$stylistBudget).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                        Button("Explore matches") {
+                            discoverySeed=String(stylistQuery.trimmingCharacters(in:.whitespacesAndNewlines).prefix(100))
+                            discoveryBudget=stylistBudget
+                            showSamples=false
+                            destination="Discover"
+                        }.buttonStyle(.borderedProminent)
+                            .disabled(stylistQuery.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !(1...99999).contains(Int(stylistBudget) ?? 0))
+                        Text("Guided search · AI conversation is not connected yet.").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                     }
                 case "Mirror":
