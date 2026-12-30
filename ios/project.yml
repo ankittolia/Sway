@@ -41,6 +41,6 @@ targets:
       - name: Build shared Kotlin framework
         script: |
           cd "$SRCROOT/.."
-          export JAVA_HOME=/Users/atolia/Library/Java/JavaVirtualMachines/jbr-21.0.13.1/Contents/Home
+          export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 21)}"
           ./gradlew :shared:embedAndSignAppleFrameworkForXcode
         basedOnDependencyAnalysis: false

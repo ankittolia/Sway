@@ -474,7 +474,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                     val next=page?.looks?.getOrNull(index+1)
                     if(next!=null){
                         Surface(shape=RoundedCornerShape(28.dp),modifier=Modifier.matchParentSize().graphicsLayer{
-                            val progress=(kotlin.math.abs(if(dragging)x else slide)/size.width.coerceAtLeast(1f)).coerceIn(0f,1f)
+                            val progress=(kotlin.math.abs(if(dragging)x else slide)/this.size.width.coerceAtLeast(1f)).coerceIn(0f,1f)
                             scaleX=0.94f+0.06f*progress;scaleY=scaleX;translationY=12.dp.toPx()*(1f-progress)
                         }){
                             Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -502,7 +502,7 @@ private fun rankGuestLooks(looks:List<GuestLook>,preferredCategory:String,budget
                                     }
                                 }
                             ){change,delta->if(!exiting){change.consume();x+=delta}}
-                        }.graphicsLayer{translationX=if(dragging)x else slide;rotationZ=((if(dragging)x else slide)/size.width.coerceAtLeast(1f)*12f).coerceIn(-18f,18f)}){
+                        }.graphicsLayer{translationX=if(dragging)x else slide;rotationZ=((if(dragging)x else slide)/this.size.width.coerceAtLeast(1f)*12f).coerceIn(-18f,18f)}){
                     Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){
                             val photo=current.image?.let{photos[it]}

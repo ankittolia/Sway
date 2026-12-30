@@ -190,7 +190,15 @@ private func rankGuestLooks(_ looks:[GuestLook],category:String,budget:Int,histo
         let review=look.rating.map{value in value>=1 && value<=5 && look.reviews>0 ? (value/5.0)*log(1.0+Double(min(look.reviews,1000)))/log(1001.0):0.0} ?? 0
         return taste+review+(match ? 0.8:0)+(look.currency=="USD" && look.cents<=budget ? 0.35:0)
     }
-    var remaining=looks.enumerated().map{($0.offset,$0.element,score($0.element))}.sorted{$0.2==$1.2 ? $0.0<$1.0 : $0.2>$1.2}.map{$0.1}
+    var scored: [(index: Int, look: GuestLook, score: Double)] = []
+    for (index, look) in looks.enumerated() {
+        scored.append((index, look, score(look)))
+    }
+    scored.sort { lhs, rhs in
+        if lhs.score == rhs.score { return lhs.index < rhs.index }
+        return lhs.score > rhs.score
+    }
+    var remaining: [GuestLook] = scored.map { $0.look }
     guard history.count>=5,remaining.count>=5 else{return remaining}
     var result:[GuestLook]=[]
     while !remaining.isEmpty{
@@ -205,7 +213,7 @@ struct GuestDiscover:View {
     var preferredAudience:String="All"
     var preferredCategory:String="All"
     var preferredBudgetCents:Int=15000
-    init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,accountAccess:String?=nil,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.accountAccess=accountAccess;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
+    init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,accountAccess:String?=nil,favoriteSync:GuestFavoriteSync,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.accountAccess=accountAccess;self.favoriteSync=favoriteSync;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
     @State private var query=""
     @State private var photoRetry=0
     @State private var swipeAddedSaves:[String:Bool]=[:]
@@ -250,7 +258,7 @@ struct GuestDiscover:View {
     @Binding var samplePhoto:Data?
     let collectionOnly:Bool
     let accountAccess:String?
-    @ObservedObject var favoriteSync:GuestFavoriteSync=GuestFavoriteSync()
+    @ObservedObject var favoriteSync:GuestFavoriteSync
     private func syncItem(_ id:String,_ keep:Bool){favoriteSync.enqueue(accountAccess,id,keep)}
     @State private var cloudJob:Task<Void,Never>?
     @State private var cloudGeneration=UUID()
@@ -322,10 +330,7 @@ struct GuestDiscover:View {
     private var filterSummary:String{
         [category=="all" ? "" : category.capitalized,brand,retailers[shop] ?? shop,size,color,budget.isEmpty ? "" : "≤ USD "+budget].filter{!$0.isEmpty}.joined(separator:" · ")
     }
-    var body:some View {
-        GeometryReader{viewport in
-        ScrollView{
-            VStack(alignment:.leading,spacing:12){
+    @ViewBuilder private var cloudControls: some View {
                 if accountAccess != nil{
                     Toggle("Sync new favorite changes",isOn:$favoriteSync.enabled).onAppear{favoriteSync.reset(accountAccess)}
                     if !favoriteSync.status.isEmpty{Text(favoriteSync.status).font(.caption)}
@@ -360,9 +365,8 @@ struct GuestDiscover:View {
                     }.disabled(cloudBusy)
                     if !cloudStatus.isEmpty{Text(cloudStatus).font(.caption)}
                 }
-                HStack{Text(showSaved ? "Your collection":(gridMode ? "Discover":"For you")).font(.system(size:30,design:.serif));Spacer();Button{if collectionOnly{onExplore()}else{localSaved.toggle()}}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
-                
-                if showSaved{
+    }
+    @ViewBuilder private var collectionContent: some View {
                     Text("\(saved.count) pieces you love").font(.subheadline).foregroundStyle(.secondary)
                     Picker("Collection",selection:$showOutfits){Text("All favorites").tag(false);Text("Outfits").tag(true)}.pickerStyle(.segmented)
                     if showOutfits{
@@ -393,26 +397,8 @@ struct GuestDiscover:View {
                             }
                         }
                     }
-
-                }else{
-                    HStack(spacing:8){
-                        HStack(spacing:6){
-                            TextField("Find your style",text:$query).submitLabel(.search).onSubmit{search()}
-                            Button{search()}label:{Image(systemName:"magnifyingglass").frame(width:32,height:44)}.accessibilityLabel("Search")
-                        }.padding(.horizontal,12).background(.secondary.opacity(0.12),in:Capsule())
-                        Button{draft=activeFilters;brandInput="";filters=true}label:{
-                            HStack(spacing:4){Image(systemName:"slider.horizontal.3");if activeFilters.count>0{Text("\(activeFilters.count)")}}
-                                .frame(minWidth:44,minHeight:44).background(.secondary.opacity(0.12),in:Capsule())
-                        }.buttonStyle(.plain).accessibilityLabel("Filters, \(activeFilters.count) active")
-                        Button{
-                            gridMode.toggle()
-                            if gridMode{gridAnchor=look?.id}
-                            else if let anchor=gridAnchor,let visible=page?.looks.firstIndex(where:{$0.id==anchor}){index=visible}
-                        }label:{Image(systemName:gridMode ? "rectangle.stack":"square.grid.2x2").frame(width:44,height:44).background(.secondary.opacity(0.12),in:Capsule())}
-                            .buttonStyle(.plain).accessibilityLabel(gridMode ? "Switch to Swipe":"Switch to Grid")
-                    }.disabled(busy)
-                    if !filterSummary.isEmpty{Text(filterSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
-                    if gridMode{
+    }
+    @ViewBuilder private var gridContent: some View {
                         let looks=page?.looks ?? []
                         let nearTail=Set(looks.suffix(4).map(\.id))
                         LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],alignment:.leading,spacing:14){
@@ -434,7 +420,8 @@ struct GuestDiscover:View {
                             if page?.cursor != nil || looks.isEmpty{Button(page?.cursor != nil ? "More looks":"Try again"){search(next:page?.cursor != nil)}.buttonStyle(.bordered)}
                             else{Text("You’re all caught up").font(.caption).foregroundStyle(.secondary)}
                         }
-                    }else{
+    }
+    @ViewBuilder private func swipeContent(viewport: GeometryProxy) -> some View {
                     if busy || paging{GuestLoadingBar(label:paging && look != nil ? "Finding more looks…":"Finding your next looks…")}
                     if let look{
                         ZStack{
@@ -467,7 +454,7 @@ struct GuestDiscover:View {
                                         Label(keep ? "LIKE":"PASS",systemImage:keep ? "heart.fill":"xmark")
                                             .font(.title2.bold()).foregroundStyle(.white).padding(.horizontal,20).padding(.vertical,12)
                                             .background(keep ? Color(red:0.09,green:0.40,blue:0.28) : Color(red:0.62,green:0.19,blue:0.29),in:RoundedRectangle(cornerRadius:20))
-                                            .padding(16).opacity(min(1,abs(offset.width)/80)).accessibilityHidden(true)
+                                            .padding(16).opacity(min(1.0, abs(Double(offset.width)) / 80.0)).accessibilityHidden(true)
                                     }
                                 }.clipShape(RoundedRectangle(cornerRadius:20))
                                     .contentShape(Rectangle())
@@ -510,6 +497,42 @@ struct GuestDiscover:View {
                     }
                     if !status.isEmpty && look != nil{Text(status).font(.subheadline)}
                     if !busy && !paging && page?.cursor != nil && look != nil{Button("More looks"){search(next:true)}.buttonStyle(.bordered)}
+    }
+    @ViewBuilder private var discoverToolbar: some View {
+                    HStack(spacing:8){
+                        HStack(spacing:6){
+                            TextField("Find your style",text:$query).submitLabel(.search).onSubmit{search()}
+                            Button{search()}label:{Image(systemName:"magnifyingglass").frame(width:32,height:44)}.accessibilityLabel("Search")
+                        }.padding(.horizontal,12).background(.secondary.opacity(0.12),in:Capsule())
+                        Button{draft=activeFilters;brandInput="";filters=true}label:{
+                            HStack(spacing:4){Image(systemName:"slider.horizontal.3");if activeFilters.count>0{Text("\(activeFilters.count)")}}
+                                .frame(minWidth:44,minHeight:44).background(.secondary.opacity(0.12),in:Capsule())
+                        }.buttonStyle(.plain).accessibilityLabel("Filters, \(activeFilters.count) active")
+                        Button{
+                            gridMode.toggle()
+                            if gridMode{gridAnchor=look?.id}
+                            else if let anchor=gridAnchor,let visible=page?.looks.firstIndex(where:{$0.id==anchor}){index=visible}
+                        }label:{Image(systemName:gridMode ? "rectangle.stack":"square.grid.2x2").frame(width:44,height:44).background(.secondary.opacity(0.12),in:Capsule())}
+                            .buttonStyle(.plain).accessibilityLabel(gridMode ? "Switch to Swipe":"Switch to Grid")
+                    }.disabled(busy)
+                    if !filterSummary.isEmpty{Text(filterSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
+    }
+    var body:some View {
+        GeometryReader{viewport in
+        ScrollView{
+            VStack(alignment:.leading,spacing:12){
+                cloudControls
+                HStack{Text(showSaved ? "Your collection":(gridMode ? "Discover":"For you")).font(.system(size:30,design:.serif));Spacer();Button{if collectionOnly{onExplore()}else{localSaved.toggle()}}label:{if showSaved{Text("Back to looks")}else{Label("Collection (\(saved.count))",systemImage:"heart")}}.accessibilityLabel(showSaved ? "Back to looks":"Saved this session: \(saved.count)")}
+                
+                if showSaved{
+                    collectionContent
+
+                }else{
+                    discoverToolbar
+                    if gridMode{
+                        gridContent
+                    }else{
+                        swipeContent(viewport: viewport)
                     }
                     HStack{Text("Verify at checkout").font(.caption).foregroundStyle(.secondary);Spacer();Button("Samples",action:onSamples).font(.caption)}
                 }
