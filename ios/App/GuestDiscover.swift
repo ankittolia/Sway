@@ -213,7 +213,7 @@ struct GuestDiscover:View {
     var preferredAudience:String="All"
     var preferredCategory:String="All"
     var preferredBudgetCents:Int=15000
-    init(onSamples:@escaping ()->Void,preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,accountAccess:String?=nil,favoriteSync:GuestFavoriteSync,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.accountAccess=accountAccess;self.favoriteSync=favoriteSync;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
+    init(onSamples:@escaping ()->Void,initialQuery:String="",initialBudget:String="",preferredAudience:String="All",preferredCategory:String="All",preferredBudgetCents:Int=15000,saved:Binding<[String:GuestLook]> = .constant([:]),collectionOnly:Bool=false,accountAccess:String?=nil,favoriteSync:GuestFavoriteSync,onExplore:@escaping ()->Void={},samplePhoto:Binding<Data?> = .constant(nil)){self.onSamples=onSamples;self._query=State(initialValue:initialQuery);self._budget=State(initialValue:initialBudget);self.preferredAudience=preferredAudience;self.preferredCategory=preferredCategory;self.preferredBudgetCents=preferredBudgetCents;self._saved=saved;self.collectionOnly=collectionOnly;self.accountAccess=accountAccess;self.favoriteSync=favoriteSync;self.onExplore=onExplore;self._samplePhoto=samplePhoto}
     @State private var query=""
     @State private var photoRetry=0
     @State private var swipeAddedSaves:[String:Bool]=[:]

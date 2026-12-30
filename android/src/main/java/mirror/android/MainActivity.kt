@@ -111,6 +111,10 @@ class MainActivity : ComponentActivity() {
     var category by remember { mutableStateOf(session.category) }
     var budget by remember { mutableFloatStateOf(session.budgetCents / 100f) }
     var query by remember { mutableStateOf("") }
+    var stylistQuery by remember { mutableStateOf("") }
+    var stylistBudget by remember { mutableStateOf("150") }
+    var discoverySeed by remember { mutableStateOf("") }
+    var discoveryBudget by remember { mutableStateOf("") }
     var filters by remember { mutableStateOf(false) }
     var tryProduct by remember { mutableStateOf<Product?>(null) }
     var photo by remember { mutableStateOf<Uri?>(null) }
@@ -271,7 +275,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when(destination) {
                     "Retailers" -> LiveRetailerDiscover(onClose={destination="Discover"})
-                    "Discover" -> GuestDiscover(onSamples={destination="Samples"},preferredAudience=audience,preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,accountAccess=accountToken.value,favoriteSync=favoriteSync,favoriteSyncScope=favoriteSyncScope,samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
+                    "Discover" -> GuestDiscover(initialQuery=discoverySeed,initialBudget=discoveryBudget,onSamples={destination="Samples"},preferredAudience=audience,preferredCategory=category,preferredBudgetCents=(budget*100).toInt(),saved=retailerFavorites,accountAccess=accountToken.value,favoriteSync=favoriteSync,favoriteSyncScope=favoriteSyncScope,samplePhoto=preview,onSamplePhoto={clearResults();preview=it;photo=null;photoError=false;consent=false})
                     "Samples" -> {
                         TextButton(onClick={destination="Discover"}){Text("Back to live discovery")}
                         if(tryOnEnabled) FilledTonalButton(onClick={destination="Retailers"},modifier=Modifier.fillMaxWidth()){Text("Developer try-on tools",Modifier.weight(1f)); Text("→")}
@@ -324,9 +328,14 @@ class MainActivity : ComponentActivity() {
                     }
                     "Stylist" -> {
                         Text("Your personal stylist",fontSize=30.sp,fontFamily=FontFamily.Serif)
-                        Text("Search the local sample edit. AI conversation is not connected yet.")
-                        OutlinedTextField(query,{query=it},label={Text("Search product keywords")},modifier=Modifier.fillMaxWidth())
-                        Button(onClick={destination="Discover"}){Text("Explore matches")}
+                        Text("Tell us what you want to wear. Explore real retailer matches with guided shopping.")
+                        listOf("Weekend casual","Office essentials","Dinner date","Vacation clothing").forEach { suggestion ->
+                            TextButton(onClick={stylistQuery=suggestion}){Text(suggestion)}
+                        }
+                        OutlinedTextField(stylistQuery,{stylistQuery=it.take(100)},label={Text("Occasion or clothing keywords")},modifier=Modifier.fillMaxWidth())
+                        OutlinedTextField(stylistBudget,{stylistBudget=it.filter(Char::isDigit).take(5)},label={Text("Maximum price per item (USD)")},modifier=Modifier.fillMaxWidth())
+                        Button(enabled=stylistQuery.isNotBlank() && (stylistBudget.toIntOrNull() ?: 0) in 1..99999,onClick={discoverySeed=stylistQuery.trim();discoveryBudget=stylistBudget;destination="Discover"}){Text("Explore matches")}
+                        Text("Guided search · AI conversation is not connected yet.",style=MaterialTheme.typography.bodySmall)
                     }
                     "Mirror" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text("Your fitting room",fontSize=30.sp,fontFamily=FontFamily.Serif)
